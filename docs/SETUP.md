@@ -73,6 +73,15 @@ In CI, skip `login` and set `CLOUDFLARE_API_TOKEN` (a token with *Workers Script
 
 ## 3. Create the D1 database
 
+The Wrangler configuration lives in `wrangler.toml`, which is git-ignored so your
+deployment's identifiers stay out of the repository. Create it from the committed template:
+
+```sh
+cp wrangler.example.toml wrangler.toml
+```
+
+Then create the database:
+
 ```sh
 npx wrangler d1 create book-club-bot
 ```
@@ -90,7 +99,13 @@ migrations_dir = "migrations"
 ```
 
 If Wrangler appended a second block, merge its `database_id` into the existing one and delete
-the duplicate. The `database_id` is an identifier, not a secret: commit it.
+the duplicate. The `database_id` is an identifier, not a secret, but it is specific to your
+deployment, so it lives only in your local `wrangler.toml`. Keep a copy somewhere safe (or
+recover it later with `npx wrangler d1 list`); in CI, generate `wrangler.toml` from the
+template before deploying.
+
+If you change anything else that every deployment needs (a new binding, a newer
+`compatibility_date`), change `wrangler.example.toml` too: the tests run against it.
 
 Then create the tables:
 
@@ -219,6 +234,7 @@ Local runs use a local D1 file and the same code, with secrets taken from `.dev.
 (git-ignored):
 
 ```sh
+cp wrangler.example.toml wrangler.toml   # if you don't have one yet; no database_id needed locally
 cp .dev.vars.example .dev.vars   # fill in BOT_TOKEN, WEBHOOK_SECRET and BOT_INFO
 npm run db:migrate:local
 npm run dev                      # http://localhost:8787
@@ -280,7 +296,7 @@ Rolling back: `npx wrangler deployments list` shows recent versions, and
 | `getWebhookInfo` shows `401 Unauthorized` | `WEBHOOK_SECRET` in the Worker differs from the one given to `bot:setup` | Set the secret again and re-run `bot:setup` with the same value |
 | `getWebhookInfo` shows `500` | `BOT_INFO` missing or not valid JSON, or a D1 error | `npx wrangler tail`; re-store `BOT_INFO`; check migrations are applied |
 | `no such table: books` in the logs | Remote migrations not applied | `npm run db:migrate:remote` |
-| `Couldn't find a D1 DB with the name or binding 'DB'` | `wrangler.toml` has no `database_id`, or a binding other than `DB` | Fix the `[[d1_databases]]` block (step 3) |
+| `Couldn't find a D1 DB with the name or binding 'DB'` | `wrangler.toml` is missing, has no `database_id`, or uses a binding other than `DB` | Create it from `wrangler.example.toml` and fix the `[[d1_databases]]` block (step 3) |
 | Commands don't show in the group's `/` menu | `bot:setup` not run, or the Telegram client is caching | Re-run `bot:setup`; reopen the chat |
 | Bot ignores `@bot add …` | Telegram doesn't deliver plain mentions with privacy mode on | Use `/book_add`; see the verification note in step 7 |
 | Bot doesn't edit its "fetching details" message | The book page blocked the request or took too long | Expected: the bot asks the adder for `Title — Author` instead |

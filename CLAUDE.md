@@ -58,7 +58,9 @@ domain code, "entry" for Reading).
 - Business logic inside grammY handlers.
 - Long-running work in the webhook request path; use `ctx.waitUntil()`.
 - Non-idempotent writes (Telegram retries updates): use `UNIQUE` keys + `INSERT … ON CONFLICT`.
-- Committing secrets or `.dev.vars`.
+- Committing secrets, `.dev.vars` or `wrangler.toml`. `wrangler.toml` is git-ignored and holds
+  per-deployment IDs (`database_id`); shared config goes in `wrangler.example.toml`, which the
+  Worker tests use.
 
 ## Commands
 

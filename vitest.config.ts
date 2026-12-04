@@ -14,7 +14,7 @@ export default defineConfig({
       {
         plugins: [
           cloudflareTest(async () => ({
-            wrangler: { configPath: "./wrangler.toml" },
+            wrangler: { configPath: "./wrangler.example.toml" },
             miniflare: {
               bindings: {
                 BOT_TOKEN: "123456:TEST-TOKEN",

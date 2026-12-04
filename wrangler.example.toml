@@ -1,0 +1,20 @@
+# Template for the Wrangler configuration. Copy it to `wrangler.toml` (git-ignored) and fill in
+# your own values:
+#
+#   cp wrangler.example.toml wrangler.toml
+#
+# `wrangler.toml` holds per-deployment identifiers (D1 `database_id`, optionally `account_id`)
+# that stay out of the repository. Tests use this template directly, with a local D1.
+
+name = "book-club-bot"
+main = "src/worker.ts"
+compatibility_date = "2026-11-15"
+
+# Secrets (never here): BOT_TOKEN, WEBHOOK_SECRET, BOT_INFO — set with `wrangler secret put`.
+# Locally, put them in `.dev.vars` (git-ignored).
+
+[[d1_databases]]
+binding = "DB"
+database_name = "book-club-bot"
+# database_id = "<printed by `npx wrangler d1 create book-club-bot`>"  # only needed to deploy
+migrations_dir = "migrations"

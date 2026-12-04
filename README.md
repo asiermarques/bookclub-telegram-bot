@@ -19,6 +19,7 @@ Cloudflare Worker and D1 database, secrets, webhook registration, local developm
 test bot, releases, secret rotation and troubleshooting. In short:
 
 ```sh
+cp wrangler.example.toml wrangler.toml    # git-ignored; holds your database_id
 npx wrangler d1 create book-club-bot      # put the database_id in wrangler.toml
 npm run db:migrate:remote
 npm run deploy

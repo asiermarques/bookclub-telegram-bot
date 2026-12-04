@@ -1,0 +1,226 @@
+import { type Api, Bot, type Context } from "grammy";
+import type { BotFullInfo, User } from "grammy/types";
+import type { AddBook } from "../../../application/add-book.ts";
+import type { CompleteBookMetadata } from "../../../application/complete-book-metadata.ts";
+import type { FetchBookMetadata } from "../../../application/fetch-book-metadata.ts";
+import type { ListBooksAddedBy } from "../../../application/list-books-added-by.ts";
+import type { MigrateClub } from "../../../application/migrate-club.ts";
+import type { RemoveBook } from "../../../application/remove-book.ts";
+import type { RequestBookDetails } from "../../../application/request-book-details.ts";
+import { type Book, bookLabel } from "../../../domain/book.ts";
+import { type ClubId, type Member, toClubId, toMemberId } from "../../../domain/club.ts";
+import {
+  ADD_USAGE,
+  bookAdded,
+  bookAddedFetchingDetails,
+  bookAddedWithoutDetails,
+  bookAlreadyInClub,
+  BOOK_NO_LONGER_EXISTS,
+  bookDetailsSaved,
+  bookRemoved,
+  DETAILS_HINT,
+  DETAILS_PLACEHOLDER,
+  detailsRequest,
+  MENTION_HELP,
+  NOT_YOUR_LIST,
+  NOTHING_TO_REMOVE,
+  ONLY_ADDER_CAN_REMOVE,
+  PRIVATE_CHAT_HELP,
+  REMOVE_PROMPT,
+} from "./copy.ts";
+import { textAfterBotMention } from "./mention.ts";
+import { REMOVE_BOOK_DATA, REMOVE_PAGE_DATA, removeKeyboard } from "./remove-keyboard.ts";
+
+export interface BotUseCases {
+  addBook: AddBook;
+  migrateClub: MigrateClub;
+  fetchBookMetadata: FetchBookMetadata;
+  requestBookDetails: RequestBookDetails;
+  completeBookMetadata: CompleteBookMetadata;
+  listBooksAddedBy: ListBooksAddedBy;
+  removeBook: RemoveBook;
+}
+
+export interface BotDependencies {
+  token: string;
+  botInfo: BotFullInfo;
+  useCases: BotUseCases;
+  /** Keeps the Worker alive for work done after replying (ctx.waitUntil). */
+  waitUntil(task: Promise<unknown>): void;
+}
+
+const HTML = { parse_mode: "HTML" } as const;
+const NO_PREVIEW = { ...HTML, link_preview_options: { is_disabled: true } } as const;
+
+/** The /book_add exchange, so background work can edit the acknowledgement and address the adder. */
+interface AddExchange {
+  chatId: number;
+  commandMessageId: number;
+  ackMessageId: number;
+  adder: User;
+}
+
+/** A Member's message in a Club: what the /book_* handlers need, whether from a command or a mention. */
+type ClubMessageContext = Context & { chat: { id: number }; from: User; msg: { message_id: number } };
+
+/** The Club is always the chat the update came from (ADR 0004), never user input. */
+function clubOf(ctx: Context & { chat: { id: number } }): ClubId {
+  return toClubId(ctx.chat.id);
+}
+
+function memberOf(user: User): Member {
+  const displayName = [user.first_name, user.last_name].filter(Boolean).join(" ");
+  return { id: toMemberId(user.id), displayName };
+}
+
+export function createBot(deps: BotDependencies): Bot {
+  const { useCases } = deps;
+
+  /** Runs after the webhook has answered (ctx.waitUntil): extract metadata, then edit the ack. */
+  async function completeMetadata(api: Api, clubId: ClubId, book: Book, exchange: AddExchange): Promise<void> {
+    const result = await useCases.fetchBookMetadata.execute({ clubId, bookId: book.id });
+    const edit = (text: string, options: Parameters<Api["editMessageText"]>[3] = NO_PREVIEW) =>
+      api.editMessageText(exchange.chatId, exchange.ackMessageId, text, options);
+    switch (result.kind) {
+      case "extracted": {
+        const { title, author, coverUrl } = result.book;
+        const preview = coverUrl === null ? NO_PREVIEW : { ...HTML, link_preview_options: { url: coverUrl, prefer_small_media: true } };
+        await edit(bookAdded(title ?? bookLabel(result.book), author), preview);
+        return;
+      }
+      case "already_in_club":
+        await edit(bookAlreadyInClub(bookLabel(result.book)));
+        return;
+      case "failed": {
+        const label = bookLabel(result.book);
+        await edit(bookAddedWithoutDetails(label));
+        // Ask only the adder (selective force_reply on a reply to their command) for the details.
+        const prompt = await api.sendMessage(exchange.chatId, detailsRequest(exchange.adder.id, memberOf(exchange.adder).displayName, label), {
+          ...NO_PREVIEW,
+          reply_parameters: { message_id: exchange.commandMessageId, allow_sending_without_reply: true },
+          reply_markup: { force_reply: true, selective: true, input_field_placeholder: DETAILS_PLACEHOLDER },
+        });
+        await useCases.requestBookDetails.execute({ clubId, bookId: result.book.id, requestId: prompt.message_id });
+        return;
+      }
+      case "gone":
+        return;
+    }
+  }
+
+  async function addBook(ctx: ClubMessageContext, link: string): Promise<void> {
+    const clubId = clubOf(ctx);
+    const result = await useCases.addBook.execute({ clubId, member: memberOf(ctx.from), link });
+    switch (result.kind) {
+      case "invalid_link":
+        await ctx.reply(ADD_USAGE);
+        return;
+      case "already_in_club":
+        await ctx.reply(bookAlreadyInClub(bookLabel(result.book)), HTML);
+        return;
+      case "added": {
+        const ack = await ctx.reply(bookAddedFetchingDetails(bookLabel(result.book)), NO_PREVIEW);
+        const exchange = { chatId: ack.chat.id, commandMessageId: ctx.msg.message_id, ackMessageId: ack.message_id, adder: ctx.from };
+        deps.waitUntil(completeMetadata(ctx.api, clubId, result.book, exchange));
+        return;
+      }
+    }
+  }
+
+  async function offerBooksToRemove(ctx: ClubMessageContext): Promise<void> {
+    const books = await useCases.listBooksAddedBy.execute({ clubId: clubOf(ctx), memberId: toMemberId(ctx.from.id) });
+    if (books.length === 0) {
+      await ctx.reply(NOTHING_TO_REMOVE);
+      return;
+    }
+    await ctx.reply(REMOVE_PROMPT, { reply_markup: removeKeyboard(books, ctx.from.id, 0) });
+  }
+
+  const bot = new Bot(deps.token, { botInfo: deps.botInfo });
+
+  // Private chats expose no Club data (ADR 0004): every message gets the help text.
+  bot.chatType("private").on("message", (ctx) => ctx.reply(PRIVATE_CHAT_HELP));
+
+  const clubs = bot.chatType(["group", "supergroup"]);
+
+  // Sent by Telegram in the old group when it becomes a supergroup with a new chat id (FR-010).
+  clubs.on("message:migrate_to_chat_id", (ctx) =>
+    useCases.migrateClub.execute({ from: clubOf(ctx), to: toClubId(ctx.message.migrate_to_chat_id) }),
+  );
+
+  clubs.command("book_add", (ctx) => addBook(ctx, ctx.match));
+
+  clubs.command("book_remove", (ctx) => offerBooksToRemove(ctx));
+
+  // Mention aliases (FR-011): "@bot add <url>", "@bot remove". Only when Telegram delivers them.
+  clubs.on("message:text", async (ctx, next) => {
+    const args = textAfterBotMention(ctx.msg.text, ctx.msg.entities ?? [], ctx.me);
+    if (args === null) return next();
+    const [action = "", ...rest] = args.split(/\s+/);
+    switch (action.toLowerCase()) {
+      case "add":
+        return addBook(ctx, rest.join(" "));
+      case "remove":
+        return offerBooksToRemove(ctx);
+      default:
+        await ctx.reply(MENTION_HELP);
+    }
+  });
+
+  clubs.callbackQuery(REMOVE_PAGE_DATA, async (ctx) => {
+    const ownerId = Number(ctx.match[1]);
+    if (ctx.from.id !== ownerId) {
+      await ctx.answerCallbackQuery({ text: NOT_YOUR_LIST, show_alert: true });
+      return;
+    }
+    const books = await useCases.listBooksAddedBy.execute({ clubId: clubOf(ctx), memberId: toMemberId(ownerId) });
+    await ctx.editMessageReplyMarkup({ reply_markup: removeKeyboard(books, ownerId, Number(ctx.match[2])) });
+    await ctx.answerCallbackQuery();
+  });
+
+  clubs.callbackQuery(REMOVE_BOOK_DATA, async (ctx) => {
+    const result = await useCases.removeBook.execute({
+      clubId: clubOf(ctx),
+      bookId: ctx.match[1] ?? "",
+      memberId: toMemberId(ctx.from.id),
+    });
+    switch (result.kind) {
+      case "removed":
+        await ctx.editMessageText(bookRemoved(bookLabel(result.book)), HTML);
+        await ctx.answerCallbackQuery();
+        return;
+      case "not_adder":
+        await ctx.answerCallbackQuery({ text: ONLY_ADDER_CAN_REMOVE, show_alert: true });
+        return;
+      case "not_found":
+        await ctx.answerCallbackQuery({ text: BOOK_NO_LONGER_EXISTS });
+        return;
+    }
+  });
+
+  // Replies to the bot's own messages: with privacy mode on, these are the only plain messages we get.
+  clubs.on("message:text", async (ctx) => {
+    const repliedTo = ctx.msg.reply_to_message;
+    if (repliedTo?.from?.id !== ctx.me.id) return;
+
+    const result = await useCases.completeBookMetadata.execute({
+      clubId: clubOf(ctx),
+      memberId: toMemberId(ctx.from.id),
+      requestId: repliedTo.message_id,
+      text: ctx.msg.text,
+    });
+    switch (result.kind) {
+      case "completed":
+        await ctx.reply(bookDetailsSaved(result.book.title ?? bookLabel(result.book), result.book.author), HTML);
+        return;
+      case "invalid":
+        await ctx.reply(DETAILS_HINT, HTML);
+        return;
+      case "not_a_request":
+      case "not_adder":
+        return; // EDGE-004: only the adder's reply to a details request counts.
+    }
+  });
+
+  return bot;
+}

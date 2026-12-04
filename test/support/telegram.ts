@@ -1,0 +1,131 @@
+import type { Bot } from "grammy";
+import type { Message, MessageEntity, Update, User, BotFullInfo } from "grammy/types";
+
+export const TEST_BOT_INFO: BotFullInfo = {
+  id: 999,
+  is_bot: true,
+  first_name: "Book Club",
+  username: "book_club_test_bot",
+  can_join_groups: true,
+  can_read_all_group_messages: false,
+  supports_inline_queries: false,
+  can_connect_to_business: false,
+  has_main_web_app: false,
+  has_topics_enabled: false,
+  allows_users_to_create_topics: false,
+  supports_guest_queries: false,
+  needs_inline_query_location: false,
+  has_topic_sidebar: false,
+  can_manage_bots: false,
+  supports_join_request_queries: false,
+};
+
+export const ALICE: User = { id: 101, is_bot: false, first_name: "Alice", username: "alice" };
+export const BOB: User = { id: 202, is_bot: false, first_name: "Bob" };
+
+export const CLUB_A = -1001;
+export const CLUB_B = -1002;
+
+export interface ApiCall {
+  method: string;
+  payload: Record<string, unknown>;
+}
+
+/** Records every outgoing Bot API call and answers with plausible fake results. */
+export function recordApiCalls(bot: Bot): ApiCall[] {
+  const calls: ApiCall[] = [];
+  let nextMessageId = 5000;
+  bot.api.config.use(async (_prev, method, payload) => {
+    const p = (payload ?? {}) as Record<string, unknown>;
+    calls.push({ method, payload: p });
+    let result: unknown = true;
+    if (method === "sendMessage") {
+      result = {
+        message_id: nextMessageId++,
+        date: 0,
+        chat: { id: p.chat_id, type: "supergroup", title: "Club" },
+        from: TEST_BOT_INFO,
+        text: p.text,
+      };
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { ok: true, result } as any;
+  });
+  return calls;
+}
+
+let nextUpdateId = 1;
+let nextIncomingMessageId = 1;
+
+function commandEntities(text: string): MessageEntity[] {
+  const match = /^\/\S+/.exec(text);
+  return match ? [{ type: "bot_command", offset: 0, length: match[0].length }] : [];
+}
+
+export interface MessageOptions {
+  chatId: number;
+  from: User;
+  text: string;
+  entities?: MessageEntity[];
+  replyTo?: Pick<Message, "message_id" | "from">;
+  chatType?: "group" | "supergroup" | "private";
+}
+
+export function messageUpdate(options: MessageOptions): Update {
+  const chatType = options.chatType ?? "supergroup";
+  const chat =
+    chatType === "private"
+      ? { id: options.from.id, type: "private" as const, first_name: options.from.first_name }
+      : { id: options.chatId, type: chatType, title: "Club" };
+  return {
+    update_id: nextUpdateId++,
+    message: {
+      message_id: nextIncomingMessageId++,
+      date: 0,
+      chat,
+      from: options.from,
+      text: options.text,
+      entities: options.entities ?? commandEntities(options.text),
+      ...(options.replyTo
+        ? { reply_to_message: { ...options.replyTo, date: 0, chat, text: "" } }
+        : {}),
+    },
+  } as Update;
+}
+
+export function privateMessageUpdate(from: User, text: string): Update {
+  return messageUpdate({ chatId: from.id, from, text, chatType: "private" });
+}
+
+export function callbackQueryUpdate(options: {
+  chatId: number;
+  from: User;
+  data: string;
+  messageId?: number;
+}): Update {
+  return {
+    update_id: nextUpdateId++,
+    callback_query: {
+      id: `cbq-${nextUpdateId}`,
+      from: options.from,
+      chat_instance: "instance",
+      data: options.data,
+      message: {
+        message_id: options.messageId ?? 4000,
+        date: 0,
+        chat: { id: options.chatId, type: "supergroup", title: "Club" },
+        from: TEST_BOT_INFO,
+        text: "keyboard",
+      },
+    },
+  } as Update;
+}
+
+export function callsOf(calls: ApiCall[], method: string): ApiCall[] {
+  return calls.filter((call) => call.method === method);
+}
+
+export function lastText(calls: ApiCall[]): string {
+  const texted = calls.filter((call) => typeof call.payload.text === "string");
+  return String(texted.at(-1)?.payload.text ?? "");
+}

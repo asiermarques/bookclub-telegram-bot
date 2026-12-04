@@ -1,0 +1,63 @@
+import { webhookCallback } from "grammy";
+import type { BotFullInfo } from "grammy/types";
+import { createBot } from "./adapters/inbound/telegram/bot.ts";
+import { D1ClubMigration } from "./adapters/outbound/d1/d1-club-migration.ts";
+import { D1BookRepository } from "./adapters/outbound/d1/d1-book-repository.ts";
+import { D1MemberDirectory } from "./adapters/outbound/d1/d1-member-directory.ts";
+import { LinkMetadataExtractor } from "./adapters/outbound/metadata/link-metadata-extractor.ts";
+import { AddBook } from "./application/add-book.ts";
+import { CompleteBookMetadata } from "./application/complete-book-metadata.ts";
+import { FetchBookMetadata } from "./application/fetch-book-metadata.ts";
+import { ListBooksAddedBy } from "./application/list-books-added-by.ts";
+import { MigrateClub } from "./application/migrate-club.ts";
+import { RemoveBook } from "./application/remove-book.ts";
+import { RequestBookDetails } from "./application/request-book-details.ts";
+import type { Clock, IdGenerator } from "./application/ports/system.ts";
+
+export interface Env {
+  DB: D1Database;
+  BOT_TOKEN: string;
+  WEBHOOK_SECRET: string;
+  /** JSON of the bot's `getMe` result, so grammY never calls `getMe` per request. */
+  BOT_INFO: string;
+}
+
+const SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
+
+function hasValidSecret(request: Request, expected: string): boolean {
+  const provided = request.headers.get(SECRET_HEADER);
+  if (provided === null || expected === "") return false;
+  const encoder = new TextEncoder();
+  const a = encoder.encode(provided);
+  const b = encoder.encode(expected);
+  return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
+}
+
+const systemClock: Clock = { now: () => new Date() };
+const randomIds: IdGenerator = { newId: () => crypto.randomUUID() };
+
+/** Composition root: adapters and use cases are wired by hand, per request. */
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    if (!hasValidSecret(request, env.WEBHOOK_SECRET)) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+    const books = new D1BookRepository(env.DB);
+    const members = new D1MemberDirectory(env.DB);
+    const bot = createBot({
+      token: env.BOT_TOKEN,
+      botInfo: JSON.parse(env.BOT_INFO) as BotFullInfo,
+      useCases: {
+        addBook: new AddBook(books, members, systemClock, randomIds),
+        migrateClub: new MigrateClub(new D1ClubMigration(env.DB)),
+        fetchBookMetadata: new FetchBookMetadata(books, new LinkMetadataExtractor((input, init) => fetch(input, init))),
+        requestBookDetails: new RequestBookDetails(books),
+        completeBookMetadata: new CompleteBookMetadata(books),
+        listBooksAddedBy: new ListBooksAddedBy(books),
+        removeBook: new RemoveBook(books),
+      },
+      waitUntil: (task) => ctx.waitUntil(task),
+    });
+    return webhookCallback(bot, "cloudflare-mod", { secretToken: env.WEBHOOK_SECRET })(request);
+  },
+} satisfies ExportedHandler<Env>;

@@ -1,0 +1,34 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type { Update } from "grammy/types";
+import worker from "../../src/worker.ts";
+
+/** Delivers an update through the real Worker (auth, composition root, D1) and waits for background work. */
+export async function sendUpdate(update: Update): Promise<Response> {
+  const ctx = createExecutionContext();
+  const request = new Request("https://bot.example.com/", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Telegram-Bot-Api-Secret-Token": env.WEBHOOK_SECRET },
+    body: JSON.stringify(update),
+  });
+  const response = await worker.fetch(request, env, ctx);
+  await waitOnExecutionContext(ctx);
+  return response;
+}
+
+export interface BookRow {
+  chat_id: number;
+  id: string;
+  canonical_url: string;
+  added_by: number;
+  title: string | null;
+  author: string | null;
+  cover_url: string | null;
+  isbn: string | null;
+  metadata_status: string;
+}
+
+export async function booksOf(chatId: number): Promise<BookRow[]> {
+  const { results } = await env.DB.prepare("SELECT * FROM books WHERE chat_id = ? ORDER BY added_at, id").bind(chatId).all<BookRow>();
+  return results;
+}

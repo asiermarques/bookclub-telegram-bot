@@ -1,0 +1,6 @@
+node_modules/
+.workflow
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example

@@ -1,0 +1,165 @@
+# Architecture
+
+## Stack
+
+| Concern | Choice | Decision |
+|---|---|---|
+| Runtime / hosting | Cloudflare Workers (module syntax) | [ADR 0001](adr/0001-host-on-cloudflare-workers-with-d1.md) |
+| Database | Cloudflare D1 (SQLite) with D1 migrations | [ADR 0001](adr/0001-host-on-cloudflare-workers-with-d1.md) |
+| Telegram framework | grammY, `webhookCallback(bot, "cloudflare-mod")` | [ADR 0001](adr/0001-host-on-cloudflare-workers-with-d1.md) |
+| Language | TypeScript | — |
+| Structure | Hexagonal (ports and adapters) | [ADR 0002](adr/0002-use-hexagonal-architecture.md) |
+| Book metadata | Link extraction: ISBN → Open Library, JSON-LD, OpenGraph | [ADR 0003](adr/0003-add-books-by-mandatory-link.md) |
+| Tenancy | Everything scoped per club (`chat_id`) | [ADR 0004](adr/0004-isolate-data-per-club.md) |
+| Tests | Vitest; `@cloudflare/vitest-pool-workers` for adapter integration tests | [ADR 0002](adr/0002-use-hexagonal-architecture.md) |
+
+## Request flow
+
+```
+Telegram ──POST update──▶ Worker fetch (src/worker.ts)
+                           │ 1. verify X-Telegram-Bot-Api-Secret-Token, else 401
+                           │ 2. build adapters + use cases (composition root)
+                           ▼
+                   Telegram inbound adapter (grammY)
+                           │ parse /book_* command or callback query
+                           │ derive ClubId from ctx.chat.id
+                           ▼
+                   Application use case ──▶ ports ──▶ D1 adapter
+                           │                    └──▶ metadata adapter (HTTP, via ctx.waitUntil)
+                           ▼
+                   Telegram adapter renders reply (escaped HTML, inline keyboards)
+```
+
+Slow work (link metadata extraction) runs in `ctx.waitUntil()`: the bot replies immediately
+and edits the message when the work finishes, so the webhook answers fast and Telegram does
+not retry.
+
+## Layers and dependency rule
+
+```
+src/
+  domain/               # entities, value objects, invariants. No external imports.
+  application/          # use cases + the ports they need
+    ports/
+  adapters/
+    inbound/telegram/   # grammY handlers, command parsing, keyboards, user-facing copy
+    outbound/d1/        # repository implementations on D1
+    outbound/metadata/  # URL normalization, guarded fetch, ISBN/JSON-LD/OpenGraph extraction
+  worker.ts             # composition root; manual wiring, no DI container
+migrations/             # D1 SQL migrations (applied in order by wrangler and by the tests)
+scripts/setup-bot.ts    # one-off: setWebhook (secret_token) + setMyCommands; prints BOT_INFO
+test/
+  support/              # in-memory port doubles, grammY test harness, update builders
+  worker/               # Worker-level tests: real D1 (Miniflare), Telegram API stubbed
+  lint/                 # proves the dependency rule fails lint
+```
+
+- Dependencies point inward: `adapters → application → domain`.
+- `domain/` and `application/` never import `grammy`, `cloudflare:*`/`@cloudflare/*` or
+  adapters, and never use `fetch` or `HTMLRewriter`. Enforced by ESLint (`no-restricted-imports`,
+  `no-restricted-globals` in `eslint.config.js`), proven by `test/lint/dependency-rule.test.ts`.
+- Use cases return discriminated results (`{ kind: "added" | "already_in_club" | … }`); the
+  Telegram adapter maps each kind to copy. All user-facing copy lives in
+  `adapters/inbound/telegram/copy.ts`.
+
+### Use cases
+
+Implemented (feature 001): `AddBook`, `FetchBookMetadata` (automatic extraction, run in
+`ctx.waitUntil`), `RequestBookDetails` + `CompleteBookMetadata` (manual "Title — Author"
+fallback), `ListBooksAddedBy` + `RemoveBook`, `MigrateClub` (supergroup upgrade).
+
+Planned: `SetReadingStatus`, `GetShelf`, `RecommendBook`, `SetClubBook`, `GetClubBook`.
+
+### Ports
+
+| Port | Purpose | Adapter |
+|---|---|---|
+| `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books | D1 (`D1BookRepository`) |
+| `MemberDirectory` | Member display names | D1 (`D1MemberDirectory`) |
+| `ClubMigration` | Move all club-owned rows to a new `chat_id`, idempotently | D1 (`D1ClubMigration`) |
+| `BookMetadataExtractor` | URL → title, author, cover, ISBN (raw; normalized in the domain) | HTTP (`LinkMetadataExtractor`, guarded fetch + `HTMLRewriter`) |
+| `Clock`, `IdGenerator` | Current time; Book ids (`crypto.randomUUID`) | Composition root |
+| `ReadingRepository` | Reading status per member and book (planned) | D1 |
+| `RecommendationRepository` | Recommendations within a club (planned) | D1 |
+| `ClubBookRepository` | Active club book and its history (planned) | D1 |
+
+Every repository method takes a `ClubId` as a required argument.
+
+## Data model
+
+Every business table is keyed by `chat_id` (ADR 0004). `members` and `books` exist (migrations
+`0001`–`0003`); the rest is still a draft.
+
+```sql
+members         (user_id PK, display_name, updated_at)            -- identity only, never queried across clubs
+books           (chat_id, id, canonical_url, isbn NULL, title NULL, author NULL, cover_url NULL,
+                 metadata_status,                                  -- pending | extracted | manual | failed
+                 added_by, added_at,
+                 details_request_id NULL,                          -- bot prompt asking the adder for "Title — Author"
+                 PRIMARY KEY (chat_id, id),
+                 UNIQUE (chat_id, canonical_url))
+                 -- plus partial UNIQUE (chat_id, isbn) and (chat_id, details_request_id) WHERE NOT NULL
+                 -- isbn is always stored as ISBN-13 so ISBN-10 and ISBN-13 links dedupe together
+readings        (chat_id, user_id, book_id, status, updated_at,
+                 PRIMARY KEY (chat_id, user_id, book_id))
+recommendations (chat_id, id, book_id, from_user_id, created_at, PRIMARY KEY (chat_id, id))
+recommendation_targets (chat_id, recommendation_id, to_user_id)
+club_books      (chat_id, book_id, set_by, set_at, closed_at NULL)
+                 -- partial UNIQUE (chat_id) WHERE closed_at IS NULL  → one active club book
+```
+
+Writes are idempotent (`INSERT … ON CONFLICT`) because Telegram retries undelivered updates.
+Every new club-owned table must also be added to `D1ClubMigration` (supergroup upgrade).
+
+## Telegram adapter conventions
+
+- The bot is built per request in `worker.ts`; `botInfo` comes from the `BOT_INFO` secret, so
+  grammY never calls `getMe`.
+- `callback_data` carries ids only (≤ 64 bytes): `rm:<bookId>` removes a book,
+  `rmp:<ownerId>:<page>` pages the owner's removal list. The club always comes from the chat.
+- Replies to the bot's own messages and mentions are the only plain messages the bot sees
+  (privacy mode on). Mentions are parsed from message entities (`mention`, `text_mention`).
+
+## Testing
+
+`npm test` runs two Vitest projects:
+
+- **unit** (Node): domain, use cases with in-memory doubles (`test/support/in-memory.ts`), the
+  Telegram adapter through `bot.handleUpdate` with Bot API calls recorded by an API transformer
+  (`test/support/telegram.ts`), the setup script and the lint rule.
+- **workers** (`@cloudflare/vitest-plugin`, workerd): D1 adapters against migrated D1, the metadata
+  adapter (`HTMLRewriter`), and Worker-level tests that send real webhook requests through
+  `src/worker.ts` with `fetch` stubbed for the Telegram API and the fetched pages.
+
+There is no end-to-end suite against real Telegram.
+
+## Security constraints
+
+- **Webhook authenticity:** `setWebhook` with `secret_token`; reject requests without the matching header.
+- **Club isolation:** `ClubId` comes only from `ctx.chat.id`; `callback_data` payloads are
+  validated against the current club.
+- **Outbound fetch (SSRF and abuse):** `https` only; reject IP literals, `localhost`,
+  single-label and `.local`/`.localhost`/`.internal`/`.home.arpa` hosts, credentials and
+  non-standard ports; ~5 s timeout; at most 3 redirects, each revalidated; ~1 MB read cap;
+  `text/html` or JSON only.
+- **Untrusted content:** extracted metadata and user text are length-capped and HTML-escaped on render.
+- **SQL:** prepared statements with `.bind()` only.
+- **Secrets:** `BOT_TOKEN`, `WEBHOOK_SECRET` (and the non-sensitive `BOT_INFO`) via
+  `wrangler secret put`; `.dev.vars` locally, git-ignored.
+- **Callbacks:** removal is re-checked in the use case (book in this club, tapper is the adder);
+  a button's book id alone grants nothing.
+
+## Platform limits (Workers Free)
+
+- 100k requests/day; 10 ms CPU per invocation (I/O wait excluded); 50 subrequests per invocation.
+- D1: 5 GB per account, 500 MB per database; daily row read/write limits. Since 2026-09-01,
+  queries **fail** once the daily limit is hit (reset 00:00 UTC). Upgrade path: Workers Paid.
+- Supergroup migration changes `chat_id` (`migrate_to_chat_id`); the Telegram adapter must
+  move the club's data to the new id.
+
+## Architecture decisions
+
+- [0001. Host on Cloudflare Workers with D1](adr/0001-host-on-cloudflare-workers-with-d1.md)
+- [0002. Use hexagonal architecture](adr/0002-use-hexagonal-architecture.md)
+- [0003. Add books by mandatory link](adr/0003-add-books-by-mandatory-link.md)
+- [0004. Isolate all data per club](adr/0004-isolate-data-per-club.md)

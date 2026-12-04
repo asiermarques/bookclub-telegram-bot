@@ -1,0 +1,389 @@
+import type { Update } from "grammy/types";
+import { describe, expect, it } from "vitest";
+import { botFixture } from "../../../../test/support/bot-fixture.ts";
+import { toClubId, toMemberId } from "../../../domain/club.ts";
+import { ALICE, BOB, CLUB_A, CLUB_B, callbackQueryUpdate, callsOf, lastText, messageUpdate, privateMessageUpdate, TEST_BOT_INFO } from "../../../../test/support/telegram.ts";
+
+describe("private chats", () => {
+  it.each(["/book_add https://example.com/books/1", "/book_remove", "/start", "hello"])(
+    "answers %j with an English explanation of how to add the bot to a group",
+    async (text) => {
+      const { bot, calls, books } = botFixture();
+      await bot.handleUpdate(privateMessageUpdate(ALICE, text));
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.method).toBe("sendMessage");
+      expect(calls[0]?.payload.chat_id).toBe(ALICE.id);
+      expect(lastText(calls)).toContain("Add me to a group");
+      expect(books.books).toEqual([]);
+    },
+  );
+});
+
+describe("/book_add in a Club", () => {
+  it("adds the Book to the Club of the chat and replies with its link label", async () => {
+    const { bot, calls, books, members } = botFixture();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://example.com/books/123" }));
+
+    expect(books.books).toEqual([expect.objectContaining({ clubId: CLUB_A, addedBy: ALICE.id })]);
+    expect(members.members.get(ALICE.id)?.displayName).toBe("Alice");
+    const [reply] = callsOf(calls, "sendMessage");
+    expect(reply?.payload).toMatchObject({ chat_id: CLUB_A, parse_mode: "HTML" });
+    expect(String(reply?.payload.text)).toContain("example.com/books/123");
+  });
+
+  it("accepts the command addressed to the bot (/book_add@bot)", async () => {
+    const { bot, books } = botFixture();
+    await bot.handleUpdate(
+      messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add@book_club_test_bot https://example.com/books/123" }),
+    );
+    expect(books.books).toHaveLength(1);
+  });
+
+  it("says the Book is already in the Club when the link was added before", async () => {
+    const { bot, calls, books } = botFixture();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://example.com/books/123" }));
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_add https://example.com/books/123?utm_source=tg" }));
+
+    expect(books.books).toHaveLength(1);
+    expect(lastText(calls)).toContain("already in the club");
+    expect(lastText(calls)).toContain("example.com/books/123");
+  });
+
+  it.each(["/book_add", "/book_add http://example.com/books/123", "/book_add the name of the wind"])(
+    "replies with a usage hint and stores nothing for %j",
+    async (text) => {
+      const { bot, calls, books } = botFixture();
+      await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text }));
+      expect(books.books).toEqual([]);
+      expect(lastText(calls)).toContain("/book_add https://");
+    },
+  );
+});
+
+describe("supergroup migration", () => {
+  it("moves the Club's Books to the new chat id without replying", async () => {
+    const { bot, calls, books } = botFixture();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://example.com/books/1" }));
+    calls.length = 0;
+
+    await bot.handleUpdate({
+      update_id: 77,
+      message: { message_id: 9, date: 0, chat: { id: CLUB_A, type: "group", title: "Club" }, from: ALICE, migrate_to_chat_id: -100777 },
+    } as Update);
+
+    expect(books.books.map((book) => book.clubId)).toEqual([-100777]);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("metadata after /book_add", () => {
+  const add = (text = "/book_add https://example.com/dune") => messageUpdate({ chatId: CLUB_A, from: ALICE, text });
+
+  it("acknowledges right away and edits that message with the extracted details", async () => {
+    const { bot, calls, extractor, settle } = botFixture();
+    extractor.pages.set("https://example.com/dune", {
+      title: "Dune",
+      author: "Frank Herbert",
+      coverUrl: "https://covers.example.com/dune.jpg",
+    });
+
+    extractor.pause();
+    await bot.handleUpdate(add());
+    const [ack] = callsOf(calls, "sendMessage");
+    expect(String(ack?.payload.text)).toContain("Fetching details");
+    expect(callsOf(calls, "editMessageText")).toEqual([]);
+
+    extractor.resume();
+    await settle();
+    const [edit] = callsOf(calls, "editMessageText");
+    expect(edit?.payload).toMatchObject({
+      chat_id: CLUB_A,
+      message_id: 5000,
+      parse_mode: "HTML",
+      link_preview_options: { url: "https://covers.example.com/dune.jpg", prefer_small_media: true },
+    });
+    expect(String(edit?.payload.text)).toContain("<b>Dune</b>");
+    expect(String(edit?.payload.text)).toContain("Frank Herbert");
+  });
+
+  it("displays extracted HTML literally", async () => {
+    const { bot, calls, extractor, settle } = botFixture();
+    extractor.pages.set("https://example.com/dune", { title: "<b>x</b>", author: "<i>y</i> & z" });
+    await bot.handleUpdate(add());
+    await settle();
+    const text = String(callsOf(calls, "editMessageText")[0]?.payload.text);
+    expect(text).toContain("&lt;b&gt;x&lt;/b&gt;");
+    expect(text).toContain("&lt;i&gt;y&lt;/i&gt; &amp; z");
+  });
+
+  it("says the Book is already in the Club when its ISBN matches another Book", async () => {
+    const { bot, calls, extractor, settle, books } = botFixture();
+    extractor.pages.set("https://example.com/dune", { title: "Dune", isbn: "9780441172719" });
+    extractor.pages.set("https://shop.example.com/dune", { title: "Dune (paperback)", isbn: "0441172717" });
+    await bot.handleUpdate(add());
+    await bot.handleUpdate(add("/book_add https://shop.example.com/dune"));
+    await settle();
+
+    expect(books.books).toHaveLength(1);
+    expect(String(callsOf(calls, "editMessageText").at(-1)?.payload.text)).toContain("already in the club: <b>Dune</b>");
+  });
+
+  it("keeps the link label and says the details could not be read when extraction fails", async () => {
+    const { bot, calls, settle } = botFixture();
+    await bot.handleUpdate(add());
+    await settle();
+    const text = String(callsOf(calls, "editMessageText")[0]?.payload.text);
+    expect(text).toContain("example.com/dune");
+    expect(text).toContain("couldn't read");
+  });
+
+  it("does not fetch anything when the link was already in the Club", async () => {
+    const { bot, calls, settle } = botFixture();
+    await bot.handleUpdate(add());
+    await settle();
+    calls.length = 0;
+    await bot.handleUpdate(add());
+    await settle();
+    expect(callsOf(calls, "editMessageText")).toEqual([]);
+  });
+});
+
+describe("manual Book details (US-005)", () => {
+  async function addUnreadableBook() {
+    const fixture = botFixture();
+    const command = messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://amazon.example.com/dp/123" });
+    await fixture.bot.handleUpdate(command);
+    await fixture.settle();
+    const prompt = callsOf(fixture.calls, "sendMessage").at(-1);
+    const promptId = 5001; // 5000 is the acknowledgement
+    return { ...fixture, command, prompt, promptId };
+  }
+
+  const replyTo = (promptId: number, from: typeof ALICE, text: string) =>
+    messageUpdate({ chatId: CLUB_A, from, text, replyTo: { message_id: promptId, from: TEST_BOT_INFO } });
+
+  it("asks the adder, in a forced reply to their command, for the title and author", async () => {
+    const { prompt, command } = await addUnreadableBook();
+    expect(prompt?.payload).toMatchObject({
+      chat_id: CLUB_A,
+      parse_mode: "HTML",
+      reply_parameters: { message_id: command.message?.message_id },
+      reply_markup: { force_reply: true, selective: true },
+    });
+    expect(String(prompt?.payload.text)).toContain("Title — Author");
+    expect(String(prompt?.payload.text)).toContain(`tg://user?id=${ALICE.id}`);
+    expect(String(prompt?.payload.text)).toContain("amazon.example.com/dp/123");
+  });
+
+  it("completes the Book from the adder's reply and confirms", async () => {
+    const { bot, calls, books, promptId } = await addUnreadableBook();
+    await bot.handleUpdate(replyTo(promptId, ALICE, "Dune — Frank Herbert"));
+
+    expect(books.books[0]).toMatchObject({ title: "Dune", author: "Frank Herbert", metadataStatus: "manual" });
+    expect(lastText(calls)).toContain("<b>Dune</b>");
+    expect(lastText(calls)).toContain("Frank Herbert");
+  });
+
+  it("accepts a title-only reply", async () => {
+    const { bot, books, promptId } = await addUnreadableBook();
+    await bot.handleUpdate(replyTo(promptId, ALICE, "Dune"));
+    expect(books.books[0]).toMatchObject({ title: "Dune", author: null });
+  });
+
+  it("ignores a reply from a different Member", async () => {
+    const { bot, calls, books, promptId } = await addUnreadableBook();
+    calls.length = 0;
+    await bot.handleUpdate(replyTo(promptId, BOB, "Something — Else"));
+    expect(books.books[0]).toMatchObject({ title: null, metadataStatus: "failed" });
+    expect(calls).toEqual([]);
+  });
+
+  it("ignores replies to other messages", async () => {
+    const { bot, calls, books } = await addUnreadableBook();
+    calls.length = 0;
+    await bot.handleUpdate(replyTo(4242, ALICE, "Dune"));
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "Dune — Frank Herbert" }));
+    expect(books.books[0]?.title).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("does not ask for details when the title was extracted", async () => {
+    const { bot, calls, extractor, settle } = botFixture();
+    extractor.pages.set("https://example.com/dune", { title: "Dune" });
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://example.com/dune" }));
+    await settle();
+    expect(callsOf(calls, "sendMessage")).toHaveLength(1);
+  });
+});
+
+describe("manual Book details hint", () => {
+  it("reminds the adder of the expected format when the reply has no title", async () => {
+    const fixture = botFixture();
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://amazon.example.com/dp/9" }));
+    await fixture.settle();
+    await fixture.bot.handleUpdate(
+      messageUpdate({ chatId: CLUB_A, from: ALICE, text: " — Frank Herbert", replyTo: { message_id: 5001, from: TEST_BOT_INFO } }),
+    );
+    expect(lastText(fixture.calls)).toContain("Title — Author");
+    expect(fixture.books.books[0]?.title).toBeNull();
+  });
+});
+
+describe("/book_remove (US-006)", () => {
+  type Keyboard = { text: string; callback_data: string }[][];
+  const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
+    ((call?.payload.reply_markup as { inline_keyboard?: Keyboard } | undefined)?.inline_keyboard ?? []);
+
+  async function clubWithBooks() {
+    const fixture = botFixture();
+    fixture.extractor.pages.set("https://example.com/x", { title: "Book X", author: "Ann" });
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://example.com/x" }));
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_add https://example.com/y" }));
+    await fixture.settle();
+    fixture.calls.length = 0;
+    const bookX = fixture.books.books.find((book) => book.canonicalUrl === "https://example.com/x")!;
+    return { ...fixture, bookX };
+  }
+
+  it("offers only the requester's Books", async () => {
+    const { bot, calls, bookX } = await clubWithBooks();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_remove" }));
+
+    const keyboard = keyboardOf(callsOf(calls, "sendMessage")[0]);
+    expect(keyboard.flat()).toEqual([{ text: "Book X — Ann", callback_data: `rm:${bookX.id}` }]);
+  });
+
+  it("removes the Book when the adder taps it, and confirms", async () => {
+    const { bot, calls, books, bookX } = await clubWithBooks();
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rm:${bookX.id}` }));
+
+    expect(books.books.map((book) => book.id)).not.toContain(bookX.id);
+    expect(String(callsOf(calls, "editMessageText")[0]?.payload.text)).toContain("Removed <b>Book X — Ann</b>");
+    expect(callsOf(calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("refuses a tap from a Member who did not add the Book", async () => {
+    const { bot, calls, books, bookX } = await clubWithBooks();
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rm:${bookX.id}` }));
+
+    expect(books.books.map((book) => book.id)).toContain(bookX.id);
+    expect(callsOf(calls, "answerCallbackQuery")[0]?.payload).toMatchObject({
+      text: expect.stringContaining("Only the member who added"),
+      show_alert: true,
+    });
+    expect(callsOf(calls, "editMessageText")).toEqual([]);
+  });
+
+  it("only says the Book no longer exists when it was already removed", async () => {
+    const { bot, calls, bookX } = await clubWithBooks();
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rm:${bookX.id}` }));
+    calls.length = 0;
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rm:${bookX.id}` }));
+
+    expect(calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+    expect(calls[0]?.payload.text).toContain("no longer exists");
+  });
+
+  it("never removes a Book of another Club, whatever the button says", async () => {
+    const { bot, books, bookX } = await clubWithBooks();
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_B, from: ALICE, data: `rm:${bookX.id}` }));
+    expect(books.books.map((book) => book.id)).toContain(bookX.id);
+  });
+
+  it("says there is nothing to remove when the Member added no Books", async () => {
+    const { bot, calls } = botFixture();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_remove" }));
+    expect(lastText(calls)).toContain("nothing to remove");
+    expect(keyboardOf(calls[0])).toEqual([]);
+  });
+
+  it("pages long lists and only lets the requester turn pages", async () => {
+    const { bot, calls, books } = botFixture();
+    for (let i = 1; i <= 12; i++) {
+      await books.addIfAbsent({
+        clubId: toClubId(CLUB_A),
+        id: `b${i}`,
+        canonicalUrl: `https://example.com/${i}`,
+        addedBy: toMemberId(ALICE.id),
+        addedAt: new Date(i),
+      });
+    }
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_remove" }));
+    const firstPage = keyboardOf(callsOf(calls, "sendMessage")[0]);
+    const bookButtons = (keyboard: Keyboard) => keyboard.flat().filter((button) => button.callback_data.startsWith("rm:"));
+    expect(bookButtons(firstPage)).toHaveLength(8);
+    const next = firstPage.flat().find((button) => button.text.includes("Next"));
+    expect(next?.callback_data).toBe(`rmp:${ALICE.id}:1`);
+
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: next!.callback_data }));
+    expect(callsOf(calls, "editMessageReplyMarkup")).toEqual([]);
+
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: next!.callback_data }));
+    const secondPage = keyboardOf(callsOf(calls, "editMessageReplyMarkup")[0]);
+    expect(bookButtons(secondPage).map((button) => button.callback_data)).toEqual(["rm:b9", "rm:b10", "rm:b11", "rm:b12"]);
+    expect(secondPage.flat().some((button) => button.text.includes("Previous"))).toBe(true);
+  });
+});
+
+describe("mention aliases (US-007)", () => {
+  const mention = (text: string, from = ALICE) => {
+    const handle = /^@\w+/.exec(text)?.[0] ?? "";
+    return messageUpdate({ chatId: CLUB_A, from, text, entities: [{ type: "mention", offset: 0, length: handle.length }] });
+  };
+
+  it("treats '@bot add <url>' exactly like /book_add <url>", async () => {
+    const viaCommand = botFixture();
+    const viaMention = botFixture();
+    const command = messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://example.com/books/123" });
+    const alias = mention("@book_club_test_bot add https://example.com/books/123");
+    alias.message!.message_id = command.message!.message_id;
+    await viaCommand.bot.handleUpdate(command);
+    await viaMention.bot.handleUpdate(alias);
+    await viaCommand.settle();
+    await viaMention.settle();
+
+    expect(viaMention.books.books).toEqual(viaCommand.books.books);
+    expect(viaMention.calls).toEqual(viaCommand.calls);
+  });
+
+  it("matches the bot's username case-insensitively", async () => {
+    const { bot, books } = botFixture();
+    await bot.handleUpdate(mention("@Book_Club_Test_Bot ADD https://example.com/books/1"));
+    expect(books.books).toHaveLength(1);
+  });
+
+  it("accepts a text mention of the bot", async () => {
+    const { bot, books } = botFixture();
+    await bot.handleUpdate(
+      messageUpdate({
+        chatId: CLUB_A,
+        from: ALICE,
+        text: "Book Club add https://example.com/books/1",
+        entities: [{ type: "text_mention", offset: 0, length: 9, user: TEST_BOT_INFO }],
+      }),
+    );
+    expect(books.books).toHaveLength(1);
+  });
+
+  it("treats '@bot remove' like /book_remove", async () => {
+    const { bot, calls } = botFixture();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://example.com/x" }));
+    calls.length = 0;
+    await bot.handleUpdate(mention("@book_club_test_bot remove"));
+    expect(callsOf(calls, "sendMessage")[0]?.payload.reply_markup).toBeDefined();
+  });
+
+  it.each(["@book_club_test_bot something-unknown", "@book_club_test_bot"])("lists the commands for %j", async (text) => {
+    const { bot, calls } = botFixture();
+    await bot.handleUpdate(mention(text));
+    expect(lastText(calls)).toContain("/book_add");
+    expect(lastText(calls)).toContain("/book_remove");
+  });
+
+  it("ignores messages mentioning someone else", async () => {
+    const { bot, calls, books } = botFixture();
+    await bot.handleUpdate(mention("@someone_else add https://example.com/books/1"));
+    expect(books.books).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+});

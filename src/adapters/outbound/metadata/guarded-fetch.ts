@@ -23,6 +23,12 @@ export class FetchRefusedError extends Error {
   override name = "FetchRefusedError";
 }
 
+/**
+ * Identifies the bot honestly. Without a User-Agent, sites such as Goodreads answer 403 to the
+ * Worker; we name the bot rather than impersonate a browser.
+ */
+export const USER_AGENT = "BookClubBot/1.0 (Telegram bot; +https://github.com/asiermarques/bookclub-telegram-bot)";
+
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const LOCAL_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa"];
 
@@ -93,7 +99,7 @@ export async function guardedFetch(
     const response = await fetchFn(current.toString(), {
       redirect: "manual",
       signal,
-      headers: { accept: "text/html,application/xhtml+xml,application/json;q=0.9" },
+      headers: { accept: "text/html,application/xhtml+xml,application/json;q=0.9", "user-agent": USER_AGENT },
     });
 
     if (REDIRECT_STATUSES.has(response.status)) {

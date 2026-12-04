@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guardedFetch, isAllowedUrl } from "./guarded-fetch.ts";
+import { guardedFetch, isAllowedUrl, USER_AGENT } from "./guarded-fetch.ts";
 
 type FetchFn = typeof fetch;
 
@@ -49,6 +49,16 @@ describe("guardedFetch", () => {
       kind: "html",
       text: "<title>Ok</title>",
     });
+  });
+
+  it("identifies the bot with its own User-Agent", async () => {
+    let userAgent: string | null = null;
+    const fetchFn: FetchFn = async (_input, init) => {
+      userAgent = new Headers(init?.headers).get("user-agent");
+      return htmlResponse();
+    };
+    await guardedFetch("https://example.com/a", fetchFn);
+    expect(userAgent).toBe(USER_AGENT);
   });
 
   it("returns JSON documents as json", async () => {

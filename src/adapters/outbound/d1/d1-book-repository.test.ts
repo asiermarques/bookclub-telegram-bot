@@ -101,3 +101,45 @@ describe("D1BookRepository.listAddedBy", () => {
     expect((await repo.listAddedBy(toClubId(-50), alice)).map((book) => book.id)).toEqual(["b1", "b2"]);
   });
 });
+
+describe("D1BookRepository Shelf queries (005)", () => {
+  async function add(clubId: number, id: string, addedAt: string, addedBy = alice) {
+    await repo.addIfAbsent({ clubId: toClubId(clubId), id, canonicalUrl: `https://example.com/${id}`, addedBy, addedAt: new Date(addedAt) });
+  }
+
+  it("counts and pages a Club's Books, most recently added first, ties broken by id", async () => {
+    await add(-70, "a", "2026-12-01T00:00:00Z");
+    await add(-70, "c", "2026-12-03T00:00:00Z");
+    await add(-70, "b", "2026-12-03T00:00:00Z");
+    await add(-70, "d", "2026-12-02T00:00:00Z");
+    await add(-71, "z", "2026-12-04T00:00:00Z");
+
+    expect(await repo.countBooks(toClubId(-70))).toBe(4);
+    const ids = async (offset: number, limit: number) =>
+      (await repo.listNewestFirst(toClubId(-70), { offset, limit })).map((book) => book.id);
+    expect(await ids(0, 3)).toEqual(["c", "b", "d"]);
+    expect(await ids(3, 3)).toEqual(["a"]);
+    expect(await repo.countBooks(toClubId(-72))).toBe(0);
+    expect(await repo.listNewestFirst(toClubId(-72), { offset: 0, limit: 10 })).toEqual([]);
+  });
+});
+
+describe("D1BookRepository Shelf queries for one Member (005 US-003)", () => {
+  it("counts and pages only the Books a Member added in the Club", async () => {
+    const bob = toMemberId(2);
+    const add = (clubId: number, id: string, day: number, addedBy = alice) =>
+      repo.addIfAbsent({ clubId: toClubId(clubId), id, canonicalUrl: `https://example.com/${id}`, addedBy, addedAt: new Date(Date.UTC(2026, 11, day)) });
+    await add(-80, "a1", 1);
+    await add(-80, "b1", 2, bob);
+    await add(-80, "a2", 3);
+    await add(-80, "a3", 4);
+    await add(-81, "a4", 5);
+
+    expect(await repo.countBooks(toClubId(-80), alice)).toBe(3);
+    expect(await repo.countBooks(toClubId(-80), bob)).toBe(1);
+    const ids = async (offset: number) =>
+      (await repo.listNewestFirst(toClubId(-80), { offset, limit: 2, addedBy: alice })).map((book) => book.id);
+    expect(await ids(0)).toEqual(["a3", "a2"]);
+    expect(await ids(2)).toEqual(["a1"]);
+  });
+});

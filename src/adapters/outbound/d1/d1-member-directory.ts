@@ -1,5 +1,5 @@
 import type { MemberDirectory } from "../../../application/ports/member-directory.ts";
-import type { Member } from "../../../domain/club.ts";
+import type { Member, MemberId } from "../../../domain/club.ts";
 
 export class D1MemberDirectory implements MemberDirectory {
   constructor(private readonly db: D1Database) {}
@@ -12,5 +12,10 @@ export class D1MemberDirectory implements MemberDirectory {
       )
       .bind(member.id, member.displayName, at.toISOString())
       .run();
+  }
+
+  async displayNameOf(memberId: MemberId): Promise<string | null> {
+    const row = await this.db.prepare("SELECT display_name FROM members WHERE user_id = ?").bind(memberId).first<{ display_name: string }>();
+    return row?.display_name ?? null;
   }
 }

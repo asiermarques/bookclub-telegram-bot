@@ -41,6 +41,28 @@ export class D1BookRepository implements BookRepository {
     return row ? toBook(row) : null;
   }
 
+  async countBooks(clubId: ClubId, addedBy?: MemberId): Promise<number> {
+    const statement =
+      addedBy === undefined
+        ? this.db.prepare("SELECT COUNT(*) AS total FROM books WHERE chat_id = ?").bind(clubId)
+        : this.db.prepare("SELECT COUNT(*) AS total FROM books WHERE chat_id = ? AND added_by = ?").bind(clubId, addedBy);
+    const row = await statement.first<{ total: number }>();
+    return row?.total ?? 0;
+  }
+
+  async listNewestFirst(
+    clubId: ClubId,
+    { offset, limit, addedBy }: { offset: number; limit: number; addedBy?: MemberId | undefined },
+  ): Promise<Book[]> {
+    const order = "ORDER BY added_at DESC, id DESC LIMIT ? OFFSET ?";
+    const statement =
+      addedBy === undefined
+        ? this.db.prepare(`SELECT ${BOOK_COLUMNS} FROM books WHERE chat_id = ? ${order}`).bind(clubId, limit, offset)
+        : this.db.prepare(`SELECT ${BOOK_COLUMNS} FROM books WHERE chat_id = ? AND added_by = ? ${order}`).bind(clubId, addedBy, limit, offset);
+    const { results } = await statement.all<BookRow>();
+    return results.map(toBook);
+  }
+
   async listAddedBy(clubId: ClubId, memberId: MemberId): Promise<Book[]> {
     const { results } = await this.db
       .prepare(`SELECT ${BOOK_COLUMNS} FROM books WHERE chat_id = ? AND added_by = ? ORDER BY added_at, id`)

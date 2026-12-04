@@ -73,15 +73,18 @@ fallback), `ListBooksAddedBy` + `RemoveBook`, `MigrateClub` (supergroup upgrade)
 Feature 004: `AuthorizeClub` (the bot was added: authorized only if the adder is a Bot operator,
 from the `BotOperators` domain value), `RevokeClubAuthorization` (the bot left or was removed)
 and `CheckClubAuthorization` (the gate in front of every group interaction).
+Feature 005: `ListShelfBooks` (one page of the Club's Books, or of those one Member added, newest
+first; out-of-range pages are clamped to the last one).
 
-Planned: `SetReadingStatus`, `GetShelf`, `RecommendBook`, `SetClubBook`, `GetClubBook`.
+Planned: `SetReadingStatus`, Readings on the Shelf (extending `ListShelfBooks`), `RecommendBook`,
+`SetClubBook`, `GetClubBook`.
 
 ### Ports
 
 | Port | Purpose | Adapter |
 |---|---|---|
-| `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books | D1 (`D1BookRepository`) |
-| `MemberDirectory` | Member display names | D1 (`D1MemberDirectory`) |
+| `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books; count and pages newest first (optionally one adder's) | D1 (`D1BookRepository`) |
+| `MemberDirectory` | Member display names (record; look up, e.g. to name a Member's list on the Shelf) | D1 (`D1MemberDirectory`) |
 | `ClubMigration` | Move all club-owned rows to a new `chat_id`, idempotently | D1 (`D1ClubMigration`) |
 | `ClubAuthorizations` | Grant (idempotent), revoke and check a group's authorization as a Club | D1 (`D1ClubAuthorizations`) |
 | `BookMetadataExtractor` | URL → title, author, cover, ISBN (raw; normalized in the domain) | HTTP (`LinkMetadataExtractor`, guarded fetch + `HTMLRewriter`) |
@@ -107,6 +110,8 @@ books           (chat_id, id, canonical_url, isbn NULL, title NULL, author NULL,
                  UNIQUE (chat_id, canonical_url))
                  -- plus partial UNIQUE (chat_id, isbn) and (chat_id, details_request_id) WHERE NOT NULL
                  -- isbn is always stored as ISBN-13 so ISBN-10 and ISBN-13 links dedupe together
+                 -- indexes (chat_id, added_at DESC, id DESC) and (chat_id, added_by, added_at DESC, id DESC)
+                 -- serve the Shelf's pages (0005)
 club_authorizations (chat_id PK, authorized_by, authorized_at)    -- groups a Bot operator added the bot to;
                                                                   -- read by the gate on every group interaction
 readings        (chat_id, user_id, book_id, status, updated_at,
@@ -125,7 +130,11 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
 - The bot is built per request in `worker.ts`; `botInfo` comes from the `BOT_INFO` secret, so
   grammY never calls `getMe`.
 - `callback_data` carries ids only (≤ 64 bytes): `rm:<bookId>` removes a book,
-  `rmp:<ownerId>:<page>` pages the owner's removal list. The club always comes from the chat.
+  `rmp:<ownerId>:<page>` pages the owner's removal list; on the Shelf, `sh:a:<page>` shows a page
+  of all the club's Books, `sh:m:<memberId>:<page>` a page of one Member's, and `sh:me` the
+  tapper's ("My books"). The club always comes from the chat.
+- Edits that change nothing (Telegram's "message is not modified", e.g. a Shelf button tapped
+  twice) are treated as done.
 - Replies to the bot's own messages and mentions are the only plain messages the bot sees
   (privacy mode on). Mentions are parsed from message entities (`mention`, `text_mention`).
 - `my_chat_member` reports the bot's own membership: a change from out of the group to in it is

@@ -1,4 +1,4 @@
-import { type Api, Bot, type Context } from "grammy";
+import { type Api, Bot, type Context, GrammyError } from "grammy";
 import type { BotFullInfo, ChatMember, User } from "grammy/types";
 import type { AddBook } from "../../../application/add-book.ts";
 import type { AuthorizeClub } from "../../../application/authorize-club.ts";
@@ -6,12 +6,13 @@ import type { CheckClubAuthorization } from "../../../application/check-club-aut
 import type { CompleteBookMetadata } from "../../../application/complete-book-metadata.ts";
 import type { FetchBookMetadata } from "../../../application/fetch-book-metadata.ts";
 import type { ListBooksAddedBy } from "../../../application/list-books-added-by.ts";
+import type { ListShelfBooks } from "../../../application/list-shelf-books.ts";
 import type { MigrateClub } from "../../../application/migrate-club.ts";
 import type { RemoveBook } from "../../../application/remove-book.ts";
 import type { RequestBookDetails } from "../../../application/request-book-details.ts";
 import type { RevokeClubAuthorization } from "../../../application/revoke-club-authorization.ts";
 import { type Book, bookLabel } from "../../../domain/book.ts";
-import { type ClubId, type Member, toClubId, toMemberId } from "../../../domain/club.ts";
+import { type ClubId, type Member, type MemberId, toClubId, toMemberId } from "../../../domain/club.ts";
 import {
   ADD_USAGE,
   bookAdded,
@@ -34,6 +35,7 @@ import {
 } from "./copy.ts";
 import { textAfterBotMention } from "./mention.ts";
 import { REMOVE_BOOK_DATA, REMOVE_PAGE_DATA, removeKeyboard } from "./remove-keyboard.ts";
+import { SHELF_MEMBER_PAGE_DATA, SHELF_MINE_DATA, SHELF_PAGE_DATA, shelfReply } from "./shelf-message.ts";
 
 export interface BotUseCases {
   addBook: AddBook;
@@ -46,6 +48,7 @@ export interface BotUseCases {
   completeBookMetadata: CompleteBookMetadata;
   listBooksAddedBy: ListBooksAddedBy;
   removeBook: RemoveBook;
+  listShelfBooks: ListShelfBooks;
 }
 
 export interface BotDependencies {
@@ -104,6 +107,15 @@ async function bestEffort(what: string, call: () => Promise<unknown>): Promise<v
     await call();
   } catch (error) {
     console.warn(`Refusing a group: ${what} failed`, error);
+  }
+}
+
+/** Telegram refuses an edit that changes nothing (e.g. a page tapped twice); that edit is already done. */
+async function editIgnoringUnchanged(edit: () => Promise<unknown>): Promise<void> {
+  try {
+    await edit();
+  } catch (error) {
+    if (!(error instanceof GrammyError && error.description.includes("message is not modified"))) throw error;
   }
 }
 
@@ -176,6 +188,25 @@ export function createBot(deps: BotDependencies): Bot {
     await ctx.reply(REMOVE_PROMPT, { reply_markup: removeKeyboard(books, ctx.from.id, 0) });
   }
 
+  /**
+   * The Shelf message for a page of all the Club's Books, or of those `addedBy` added, as text and
+   * send/edit options (HTML without link previews, paging buttons). `viewer` is who asked: their
+   * current Telegram name is used when they are the listed Member.
+   */
+  async function shelfFor(ctx: Context & { chat: { id: number } }, viewer: User, page: number, addedBy?: MemberId) {
+    const shelf = await useCases.listShelfBooks.execute({ clubId: clubOf(ctx), page, addedBy });
+    const adderName = shelf.addedBy?.id === viewer.id ? memberOf(viewer).displayName : (shelf.addedBy?.displayName ?? null);
+    const reply = shelfReply({ shelf, adderName });
+    return { text: reply.text, options: { ...NO_PREVIEW, ...(reply.keyboard ? { reply_markup: reply.keyboard } : {}) } };
+  }
+
+  /** `/book_shelf` lists all the Club's Books; `/book_shelf mine` only the requester's (005 US-003). */
+  async function showShelf(ctx: ClubMessageContext, args: string): Promise<void> {
+    const mine = args.trim().toLowerCase() === "mine";
+    const { text, options } = await shelfFor(ctx, ctx.from, 0, mine ? toMemberId(ctx.from.id) : undefined);
+    await ctx.reply(text, options);
+  }
+
   const bot = new Bot(deps.token, { botInfo: deps.botInfo });
 
   // Private chats expose no Club data (ADR 0004): every message gets the private-bot notice (004 FR-007).
@@ -220,6 +251,8 @@ export function createBot(deps: BotDependencies): Bot {
 
   clubs.command("book_remove", (ctx) => offerBooksToRemove(ctx));
 
+  clubs.command("book_shelf", (ctx) => showShelf(ctx, ctx.match));
+
   // Mention aliases (FR-011): "@bot add <url>", "@bot remove". Only when Telegram delivers them.
   clubs.on("message:text", async (ctx, next) => {
     const args = textAfterBotMention(ctx.msg.text, ctx.msg.entities ?? [], ctx.me);
@@ -243,6 +276,25 @@ export function createBot(deps: BotDependencies): Bot {
     }
     const books = await useCases.listBooksAddedBy.execute({ clubId: clubOf(ctx), memberId: toMemberId(ownerId) });
     await ctx.editMessageReplyMarkup({ reply_markup: removeKeyboard(books, ownerId, Number(ctx.match[2])) });
+    await ctx.answerCallbackQuery();
+  });
+
+  // Any Member can turn the Shelf's pages (005 US-002); each tap reads the page afresh. A Member's
+  // list keeps listing that Member's Books, whoever taps (005 BR-003).
+  clubs.callbackQuery([SHELF_PAGE_DATA, SHELF_MEMBER_PAGE_DATA], async (ctx) => {
+    const [, first = "", second] = ctx.match;
+    const { text, options } =
+      second === undefined
+        ? await shelfFor(ctx, ctx.from, Number(first))
+        : await shelfFor(ctx, ctx.from, Number(second), toMemberId(Number(first)));
+    await editIgnoringUnchanged(() => ctx.editMessageText(text, options));
+    await ctx.answerCallbackQuery();
+  });
+
+  // The "My books" toggle always means the tapper (005 US-004); "All books" is page 1 of all Books.
+  clubs.callbackQuery(SHELF_MINE_DATA, async (ctx) => {
+    const { text, options } = await shelfFor(ctx, ctx.from, 0, toMemberId(ctx.from.id));
+    await editIgnoringUnchanged(() => ctx.editMessageText(text, options));
     await ctx.answerCallbackQuery();
   });
 

@@ -62,5 +62,57 @@ export const PREVIOUS_PAGE = "« Previous";
 
 export const NEXT_PAGE = "Next »";
 
+export const ALL_BOOKS = "All books";
+
+export const MY_BOOKS = "My books";
+
+/** Marks the Shelf toggle button of the list being shown. */
+export const shownList = (label: string) => `✓ ${label}`;
+
+export const EMPTY_SHELF = "There are no books in this club yet. Add one with /book_add followed by its link.";
+
+/** Shelf entries are capped so a full page stays far below Telegram's 4096-character limit. */
+const MAX_SHELF_NAME = 120;
+const MAX_SHELF_AUTHOR = 60;
+
+const truncate = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+
+/** A Book as listed on the Shelf: its name links to its canonical URL. */
+export interface ShelfEntry {
+  url: string;
+  name: string;
+  author: string | null;
+}
+
+/** A Member's name in an HTML message; used when a Member has no recorded name. */
+const SOMEONE = "A member";
+
+export const shelfHeading = (adderName: string | null | undefined) =>
+  adderName === undefined ? "Books in this club" : `Books added by ${adderName ?? SOMEONE}`;
+
+/** HTML: the "mine" list of a Member who added no Books. */
+export const nothingAddedBy = (adderName: string | null) =>
+  `${escapeHtml(adderName ?? SOMEONE)} hasn't added any books to this club yet. Add one with /book_add followed by its link.`;
+
+export const booksCount = (total: number) => `${total} ${total === 1 ? "book" : "books"}`;
+
+/** One page of the Shelf: header (total, page) and numbered entries continuing across pages. */
+export function shelfMessage({
+  heading,
+  entries,
+  total,
+  page,
+  pageCount,
+  firstNumber,
+}: { heading: string; entries: ShelfEntry[]; total: number; page: number; pageCount: number; firstNumber: number }): string {
+  const header = `📚 <b>${escapeHtml(heading)}</b> · ${booksCount(total)} · page ${page + 1} of ${pageCount}`;
+  const lines = entries.map((entry, index) => {
+    const link = `<a href="${escapeHtml(entry.url)}">${escapeHtml(truncate(entry.name, MAX_SHELF_NAME))}</a>`;
+    const author = entry.author === null ? "" : ` — ${escapeHtml(truncate(entry.author, MAX_SHELF_AUTHOR))}`;
+    return `${firstNumber + index}. ${link}${author}`;
+  });
+  return [header, "", ...lines].join("\n");
+}
+
 /** Plain text (no parse_mode): the reply to a mention the bot doesn't understand. */
 export const MENTION_HELP = ["Here's what I can do:", ...BOOK_COMMANDS.map((c) => `/${c.command} — ${c.description}`)].join("\n");

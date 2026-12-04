@@ -44,6 +44,21 @@ export class InMemoryBookRepository implements BookRepository, ClubMigration {
     return book ? { ...book } : null;
   }
 
+  async countBooks(clubId: ClubId, addedBy?: MemberId): Promise<number> {
+    return this.books.filter((b) => b.clubId === clubId && (addedBy === undefined || b.addedBy === addedBy)).length;
+  }
+
+  async listNewestFirst(
+    clubId: ClubId,
+    { offset, limit, addedBy }: { offset: number; limit: number; addedBy?: MemberId | undefined },
+  ): Promise<Book[]> {
+    return this.books
+      .filter((b) => b.clubId === clubId && (addedBy === undefined || b.addedBy === addedBy))
+      .sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+      .slice(offset, offset + limit)
+      .map((b) => ({ ...b }));
+  }
+
   async listAddedBy(clubId: ClubId, memberId: MemberId): Promise<Book[]> {
     return this.books.filter((b) => b.clubId === clubId && b.addedBy === memberId).map((b) => ({ ...b }));
   }
@@ -104,6 +119,10 @@ export class InMemoryMemberDirectory implements MemberDirectory {
 
   async record(member: Member): Promise<void> {
     this.members.set(member.id, member);
+  }
+
+  async displayNameOf(memberId: MemberId): Promise<string | null> {
+    return this.members.get(memberId)?.displayName ?? null;
   }
 }
 

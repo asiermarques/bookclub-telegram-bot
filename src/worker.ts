@@ -12,6 +12,7 @@ import { CheckClubAuthorization } from "./application/check-club-authorization.t
 import { CompleteBookMetadata } from "./application/complete-book-metadata.ts";
 import { FetchBookMetadata } from "./application/fetch-book-metadata.ts";
 import { ListBooksAddedBy } from "./application/list-books-added-by.ts";
+import { ListShelfBooks } from "./application/list-shelf-books.ts";
 import { MigrateClub } from "./application/migrate-club.ts";
 import { RemoveBook } from "./application/remove-book.ts";
 import { RequestBookDetails } from "./application/request-book-details.ts";
@@ -66,6 +67,7 @@ export default {
         completeBookMetadata: new CompleteBookMetadata(books),
         listBooksAddedBy: new ListBooksAddedBy(books),
         removeBook: new RemoveBook(books),
+        listShelfBooks: new ListShelfBooks(books, members),
       },
       waitUntil: (task) => ctx.waitUntil(task),
     });

@@ -4,6 +4,7 @@ import { CompleteBookMetadata } from "../../src/application/complete-book-metada
 import { RequestBookDetails } from "../../src/application/request-book-details.ts";
 import { ListBooksAddedBy } from "../../src/application/list-books-added-by.ts";
 import { RemoveBook } from "../../src/application/remove-book.ts";
+import { ListShelfBooks } from "../../src/application/list-shelf-books.ts";
 import { MigrateClub } from "../../src/application/migrate-club.ts";
 import { AuthorizeClub } from "../../src/application/authorize-club.ts";
 import { CheckClubAuthorization } from "../../src/application/check-club-authorization.ts";
@@ -49,6 +50,7 @@ export function botFixture({
       completeBookMetadata: new CompleteBookMetadata(books),
       listBooksAddedBy: new ListBooksAddedBy(books),
       removeBook: new RemoveBook(books),
+      listShelfBooks: new ListShelfBooks(books, members),
     },
     waitUntil: (task) => background.push(task),
   });

@@ -4,8 +4,8 @@ How to use the book club bot inside a Telegram group. For deployment and operato
 [`SETUP.md`](SETUP.md); for the full product scope, see [`PRODUCT.md`](PRODUCT.md).
 
 The bot turns a Telegram group into a **Club**: members add the books they want to read by
-pasting a link, and the bot stores the title, author and cover. Today two commands work:
-`/book_add` and `/book_remove`. Reading tracking, recommendations and the club book are planned
+pasting a link, and the bot stores the title, author and cover. Today three commands work:
+`/book_add`, `/book_remove` and `/book_shelf`. Reading tracking, recommendations and the club book are planned
 (see [Coming soon](#coming-soon)).
 
 Bot messages are in English.
@@ -41,6 +41,7 @@ Other cases:
 |---|---|
 | `/book_add <link>` | Adds a book to the club from its link. |
 | `/book_remove` | Shows the books you added; tap one to remove it. |
+| `/book_shelf` | Lists the club's books. `/book_shelf mine` lists only the ones you added. |
 
 You can also mention the bot instead of using a command, when Telegram delivers the mention:
 `@<bot> add <link>` and `@<bot> remove`. Any other text after the mention gets the list of
@@ -83,6 +84,18 @@ Dune — Frank Herbert
   send `/book_remove` themselves.
 - If you haven't added any books, the bot tells you there's nothing to remove.
 
+### List the club's books: `/book_shelf`
+
+- The bot lists the club's books, **most recently added first**, 10 per page. Each book shows
+  its title (a link to the book's page) and its author; a book without a title shows its link label.
+- The header says how many books there are and which page you're on. Use « Previous / Next »
+  to move between pages; the bot edits the same message.
+- `/book_shelf mine` lists only the books **you** added in this club.
+- Under the list, **All books** / **My books** switch between the two lists. *My books* always
+  shows the books of the member who taps it.
+- Anyone can tap the buttons. Turning the pages of someone's list keeps showing their books.
+- The list is read again on every tap, so it always reflects books added or removed since.
+
 ## Privacy
 
 - The bot runs with Telegram **privacy mode on**: it doesn't read regular group conversation,
@@ -96,6 +109,6 @@ Planned, not available yet (see [`PRODUCT.md`](PRODUCT.md)):
 | Command | Purpose |
 |---|---|
 | `/book_want`, `/book_reading`, `/book_done`, `/book_abandon` | Set your reading status for a club book. |
-| `/book_shelf` | See who in the club is reading what, and the current club book. |
+| `/book_shelf` (more) | Also see who in the club is reading what, and the current club book. |
 | `/book_recommend` | Recommend a club book to the club, optionally mentioning members. |
 | `/book_club` | Show or set the book the club reads together. |

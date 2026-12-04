@@ -32,7 +32,7 @@ describe("setupBot", () => {
     const setMyCommands = calls.find((call) => call.method === "setMyCommands");
     expect(setMyCommands?.payload.scope).toEqual({ type: "all_group_chats" });
     const commands = setMyCommands?.payload.commands as { command: string; description: string }[];
-    expect(commands.map((c) => c.command)).toEqual(["book_add", "book_remove"]);
+    expect(commands.map((c) => c.command)).toEqual(["book_add", "book_remove", "book_shelf"]);
     for (const { command, description } of commands) {
       expect(command).toMatch(/^book_[a-z_]+$/);
       expect(description).toMatch(/^[A-Z][A-Za-z ,'()-]+$/);

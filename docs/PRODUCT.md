@@ -18,7 +18,7 @@ or a store.
 | **Reading status** | One of: `want_to_read`, `reading`, `finished`, `abandoned`. |
 | **Recommendation** | A member recommending a book to the club, optionally addressed to specific members. |
 | **Club book** | The single book the club is currently reading together. At most one active per club. |
-| **Shelf** | The view of who in the club is reading what. |
+| **Shelf** | The club's list of its Books (all of them, or those one member added) and, once reading tracking exists, who is reading what. |
 | **Bot operator** | A Telegram user, identified by user id, whom the deployment allows to authorize groups as clubs by adding the bot. Not a Telegram role: unrelated to a group's owner or admins. |
 
 ## Features
@@ -51,7 +51,20 @@ or a store.
 - A member has at most one reading status per book.
 
 ### Shelf
-- `/book_shelf` — lists who in the club is currently reading what, and the current club book.
+- `/book_shelf` — lists the club's Books, most recently added first, 10 per page, with
+  « Previous / Next » buttons that edit the same message. Each entry shows the title linked to
+  the Book's link (or the link-derived label until it has a title) and the author when known.
+  The header gives the number of Books and the page.
+- `/book_shelf mine` lists only the Books the requesting member added in this club. Paging a
+  member's list keeps showing that member's Books, whoever taps.
+- An "All books | My books" toggle under the list switches lists from page 1; "My books" always
+  means the member who taps it.
+- Every tap reads the list afresh: Books added or removed since are reflected, and a page that no
+  longer exists shows the last one. Any member can tap the buttons.
+- A club with no Books gets a hint to use `/book_add`; a member who added none is told so, and
+  keeps the toggle to switch back.
+- Planned (requisites 003): who is reading what, once reading tracking exists, and the current
+  club book.
 
 ### Recommend
 - `/book_recommend` — recommend a club book to the whole club, optionally mentioning

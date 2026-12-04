@@ -22,6 +22,15 @@ export interface BookRepository {
 
   findByIsbn(clubId: ClubId, isbn: string): Promise<Book | null>;
 
+  /** How many Books the Club has, or how many of them `addedBy` added. */
+  countBooks(clubId: ClubId, addedBy?: MemberId): Promise<number>;
+
+  /**
+   * A slice of the Club's Books (only those `addedBy` added, when given), most recently added
+   * first; ties are broken by id, so pages are stable.
+   */
+  listNewestFirst(clubId: ClubId, range: { offset: number; limit: number; addedBy?: MemberId | undefined }): Promise<Book[]>;
+
   /** The Books a Member added in the Club, oldest first. */
   listAddedBy(clubId: ClubId, memberId: MemberId): Promise<Book[]>;
 

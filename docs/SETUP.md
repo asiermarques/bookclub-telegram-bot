@@ -159,17 +159,18 @@ deploy step. `BOT_INFO` comes in step 6, because it is produced by the setup scr
 
 **Bot operators.** Only groups to which a Bot operator adds the bot are authorized as clubs
 (see "Club access" in [PRODUCT.md](PRODUCT.md)). Bot operators are identified by their numeric
-Telegram user id, not their `@username`, which can change. To find yours while the webhook is
-not registered yet (before step 6), send any message to your bot in a private chat, then:
+Telegram user id, not their `@username`, which can change. To find yours:
 
-```sh
-read -rs "BOT_TOKEN?Bot token: "; echo
-curl -s "https://api.telegram.org/bot${BOT_TOKEN}/getUpdates"   # your id is message.from.id
-```
+- **Telegram Desktop** (works at any time): turn on *Settings → Advanced → Experimental
+  settings → Show Peer IDs in Profile*. Your profile, and anyone else's, then shows the numeric
+  id. The experimental menu can change between app versions.
+- **`getUpdates`** (only before step 6: once the webhook is set, it answers with a 409 error):
+  send any message to your bot in a private chat, then:
 
-(Once the webhook is set, `getUpdates` answers with a 409 error. Then use Telegram Desktop's
-*Settings → Advanced → Experimental settings → Show peer IDs in profile*, or ask whoever
-deployed the bot.)
+  ```sh
+  read -rs "BOT_TOKEN?Bot token: "; echo
+  curl -s "https://api.telegram.org/bot${BOT_TOKEN}/getUpdates"   # your id is message.from.id
+  ```
 
 Store one id, or several separated by commas:
 

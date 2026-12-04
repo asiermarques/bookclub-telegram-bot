@@ -1,4 +1,5 @@
 import type { BookMetadataExtractor } from "../../src/application/ports/book-metadata-extractor.ts";
+import type { ClubAuthorizations } from "../../src/application/ports/club-authorizations.ts";
 import type { ClubMigration } from "../../src/application/ports/club-migration.ts";
 import type { BookRepository, NewBook } from "../../src/application/ports/book-repository.ts";
 import type { MemberDirectory } from "../../src/application/ports/member-directory.ts";
@@ -72,6 +73,25 @@ export class InMemoryBookRepository implements BookRepository, ClubMigration {
     const before = this.books.length;
     this.books = this.books.filter((b) => !(b.clubId === clubId && b.id === bookId));
     return this.books.length < before;
+  }
+}
+
+export class InMemoryClubAuthorizations implements ClubAuthorizations, ClubMigration {
+  readonly byClub = new Map<ClubId, { by: MemberId; at: Date }>();
+
+  async grant(clubId: ClubId, by: MemberId, at: Date): Promise<void> {
+    if (!this.byClub.has(clubId)) this.byClub.set(clubId, { by, at });
+  }
+
+  async revoke(clubId: ClubId): Promise<void> {
+    this.byClub.delete(clubId);
+  }
+
+  async moveClub(from: ClubId, to: ClubId): Promise<void> {
+    const authorization = this.byClub.get(from);
+    if (authorization === undefined) return;
+    this.byClub.delete(from);
+    if (!this.byClub.has(to)) this.byClub.set(to, authorization);
   }
 }
 

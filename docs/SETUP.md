@@ -17,6 +17,7 @@ The architecture behind these steps is in [ARCHITECTURE.md](ARCHITECTURE.md) and
 | Secret `BOT_TOKEN` | Worker secret | The token @BotFather gives you |
 | Secret `WEBHOOK_SECRET` | Worker secret | A random string you generate |
 | Secret `BOT_INFO` | Worker secret | JSON printed by `npm run bot:setup` |
+| Secret `BOT_OPERATORS` | Worker secret | Telegram user ids of the Bot operators, comma-separated |
 | Webhook + command list | Telegram | Registered by `npm run bot:setup` |
 
 ```
@@ -156,12 +157,35 @@ npx wrangler secret put WEBHOOK_SECRET
 Each `secret put` deploys a new version of the Worker straight away; there is no separate
 deploy step. `BOT_INFO` comes in step 6, because it is produced by the setup script.
 
+**Bot operators.** Only groups to which a Bot operator adds the bot are authorized as clubs
+(see "Club access" in [PRODUCT.md](PRODUCT.md)). Bot operators are identified by their numeric
+Telegram user id, not their `@username`, which can change. To find yours while the webhook is
+not registered yet (before step 6), send any message to your bot in a private chat, then:
+
+```sh
+read -rs "BOT_TOKEN?Bot token: "; echo
+curl -s "https://api.telegram.org/bot${BOT_TOKEN}/getUpdates"   # your id is message.from.id
+```
+
+(Once the webhook is set, `getUpdates` answers with a 409 error. Then use Telegram Desktop's
+*Settings → Advanced → Experimental settings → Show peer IDs in profile*, or ask whoever
+deployed the bot.)
+
+Store one id, or several separated by commas:
+
+```sh
+npx wrangler secret put BOT_OPERATORS   # e.g. 123456789 or 123456789,987654321
+```
+
+If `BOT_OPERATORS` is missing or any entry isn't a numeric id, nobody is a Bot operator and no
+group can be authorized.
+
 ## 6. Register the webhook and the commands
 
 `npm run bot:setup` does three things, using the bot token:
 
 1. `setWebhook` with the Worker URL, the `secret_token`, and `allowed_updates` limited to
-   `message` and `callback_query`.
+   `message`, `callback_query` and `my_chat_member` (the bot being added to or removed from a group).
 2. `setMyCommands` for all group chats (`/book_add`, `/book_remove`).
 3. `getMe`, printed as one line of JSON: that is the `BOT_INFO` value.
 
@@ -200,13 +224,18 @@ curl -i -X POST https://book-club-bot.<your-subdomain>.workers.dev/
 curl -s "https://api.telegram.org/bot${BOT_TOKEN}/getWebhookInfo"
 ```
 
-Check that `url` is the Worker URL, `allowed_updates` is `["message","callback_query"]`, and
+Check that `url` is the Worker URL, `allowed_updates` is `["message","callback_query","my_chat_member"]`, and
 that there is no `last_error_message`. A growing `pending_update_count` means the Worker is
 failing (see [Troubleshooting](#troubleshooting)).
 
 **The bot works in a group:**
 
-1. Create a test group and add the bot.
+1. Create a test group and add the bot **from a Bot operator's account**. Check that the group
+   is authorized:
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "SELECT * FROM club_authorizations"
+   ```
 2. Send `/book_add <link>` with a link to a book page from a shop or catalogue that publishes
    book data (schema.org JSON-LD or OpenGraph). The bot answers at once and, a few seconds
    later, edits its message with the title and author.
@@ -274,6 +303,16 @@ Run `npm run bot:setup` again only when:
 Re-running it is harmless. If you renamed the bot in @BotFather, store its new output as
 `BOT_INFO` too.
 
+**Upgrading a deployment from before Club access (requirement 004).** The release adds a
+migration, a secret and an update type:
+
+1. Set `BOT_OPERATORS` (step 5).
+2. `npm run db:migrate:remote`, then `npm run deploy`.
+3. Re-run `npm run bot:setup` so Telegram starts sending `my_chat_member`.
+4. In every group that should stay a club, a Bot operator removes the bot and adds it again.
+   The club's books are kept. Do this **before** a release that refuses unauthorized groups
+   (004 slice 2), or the bot will leave those groups.
+
 Rolling back: `npx wrangler deployments list` shows recent versions, and
 `npx wrangler rollback` returns to the previous one. Rollbacks don't undo D1 migrations.
 
@@ -301,6 +340,7 @@ Rolling back: `npx wrangler deployments list` shows recent versions, and
 | Bot ignores `@bot add …` | Telegram doesn't deliver plain mentions with privacy mode on | Use `/book_add`; see the verification note in step 7 |
 | Bot doesn't edit its "fetching details" message | The book page blocked the request or took too long | Expected: the bot asks the adder for `Title — Author` instead |
 | Bot never answers in a group | Webhook not set, or set for a different bot | `getWebhookInfo` with the right token; re-run `bot:setup` |
+| No `club_authorizations` row after adding the bot | `BOT_OPERATORS` missing or malformed, the adder isn't in it, or `allowed_updates` lacks `my_chat_member` | Check the secret (numeric ids, comma-separated); re-run `bot:setup`; remove and re-add the bot |
 
 ## Tearing down
 

@@ -19,6 +19,7 @@ or a store.
 | **Recommendation** | A member recommending a book to the club, optionally addressed to specific members. |
 | **Club book** | The single book the club is currently reading together. At most one active per club. |
 | **Shelf** | The view of who in the club is reading what. |
+| **Bot operator** | A Telegram user, identified by user id, whom the deployment allows to authorize groups as clubs by adding the bot. Not a Telegram role: unrelated to a group's owner or admins. |
 
 ## Features
 
@@ -59,6 +60,16 @@ or a store.
 - Any member can set a new club book (picked from the club's books). Setting a new one
   closes the previous one and announces the change in the group.
 - No dates, deadlines or reminders.
+
+### Club access
+- Bot operators are set per deployment (a list of Telegram user ids). There can be several.
+- A group becomes authorized when a Bot operator adds the bot to it. Removing the bot from the
+  group revokes the authorization, and adding it again needs a Bot operator. Removing someone
+  from the Bot operators does not affect the groups they already authorized.
+- With no Bot operators configured, no group can be authorized.
+- The authorization follows the club when the group becomes a supergroup.
+- Not enforced yet (requirement 004, slice 2): groups that are not authorized will get a short
+  "private bot" notice and the bot will leave them. Until then the bot works in any group.
 
 ### Interaction model
 - Slash commands with a `book_` prefix are the primary interface and are registered with

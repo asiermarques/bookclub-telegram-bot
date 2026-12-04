@@ -1,18 +1,22 @@
 import { webhookCallback } from "grammy";
 import type { BotFullInfo } from "grammy/types";
 import { createBot } from "./adapters/inbound/telegram/bot.ts";
+import { D1ClubAuthorizations } from "./adapters/outbound/d1/d1-club-authorizations.ts";
 import { D1ClubMigration } from "./adapters/outbound/d1/d1-club-migration.ts";
 import { D1BookRepository } from "./adapters/outbound/d1/d1-book-repository.ts";
 import { D1MemberDirectory } from "./adapters/outbound/d1/d1-member-directory.ts";
 import { LinkMetadataExtractor } from "./adapters/outbound/metadata/link-metadata-extractor.ts";
 import { AddBook } from "./application/add-book.ts";
+import { AuthorizeClub } from "./application/authorize-club.ts";
 import { CompleteBookMetadata } from "./application/complete-book-metadata.ts";
 import { FetchBookMetadata } from "./application/fetch-book-metadata.ts";
 import { ListBooksAddedBy } from "./application/list-books-added-by.ts";
 import { MigrateClub } from "./application/migrate-club.ts";
 import { RemoveBook } from "./application/remove-book.ts";
 import { RequestBookDetails } from "./application/request-book-details.ts";
+import { RevokeClubAuthorization } from "./application/revoke-club-authorization.ts";
 import type { Clock, IdGenerator } from "./application/ports/system.ts";
+import { BotOperators } from "./domain/bot-operators.ts";
 
 export interface Env {
   DB: D1Database;
@@ -20,6 +24,8 @@ export interface Env {
   WEBHOOK_SECRET: string;
   /** JSON of the bot's `getMe` result, so grammY never calls `getMe` per request. */
   BOT_INFO: string;
+  /** Comma-separated Telegram user ids of the Bot operators. Missing or malformed: nobody (fail closed). */
+  BOT_OPERATORS?: string;
 }
 
 const SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
@@ -44,12 +50,15 @@ export default {
     }
     const books = new D1BookRepository(env.DB);
     const members = new D1MemberDirectory(env.DB);
+    const authorizations = new D1ClubAuthorizations(env.DB);
     const bot = createBot({
       token: env.BOT_TOKEN,
       botInfo: JSON.parse(env.BOT_INFO) as BotFullInfo,
       useCases: {
         addBook: new AddBook(books, members, systemClock, randomIds),
         migrateClub: new MigrateClub(new D1ClubMigration(env.DB)),
+        authorizeClub: new AuthorizeClub(authorizations, BotOperators.parse(env.BOT_OPERATORS), systemClock),
+        revokeClubAuthorization: new RevokeClubAuthorization(authorizations),
         fetchBookMetadata: new FetchBookMetadata(books, new LinkMetadataExtractor((input, init) => fetch(input, init))),
         requestBookDetails: new RequestBookDetails(books),
         completeBookMetadata: new CompleteBookMetadata(books),

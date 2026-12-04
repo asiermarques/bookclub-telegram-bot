@@ -1,12 +1,14 @@
 import { type Api, Bot, type Context } from "grammy";
-import type { BotFullInfo, User } from "grammy/types";
+import type { BotFullInfo, ChatMember, User } from "grammy/types";
 import type { AddBook } from "../../../application/add-book.ts";
+import type { AuthorizeClub } from "../../../application/authorize-club.ts";
 import type { CompleteBookMetadata } from "../../../application/complete-book-metadata.ts";
 import type { FetchBookMetadata } from "../../../application/fetch-book-metadata.ts";
 import type { ListBooksAddedBy } from "../../../application/list-books-added-by.ts";
 import type { MigrateClub } from "../../../application/migrate-club.ts";
 import type { RemoveBook } from "../../../application/remove-book.ts";
 import type { RequestBookDetails } from "../../../application/request-book-details.ts";
+import type { RevokeClubAuthorization } from "../../../application/revoke-club-authorization.ts";
 import { type Book, bookLabel } from "../../../domain/book.ts";
 import { type ClubId, type Member, toClubId, toMemberId } from "../../../domain/club.ts";
 import {
@@ -34,6 +36,8 @@ import { REMOVE_BOOK_DATA, REMOVE_PAGE_DATA, removeKeyboard } from "./remove-key
 export interface BotUseCases {
   addBook: AddBook;
   migrateClub: MigrateClub;
+  authorizeClub: AuthorizeClub;
+  revokeClubAuthorization: RevokeClubAuthorization;
   fetchBookMetadata: FetchBookMetadata;
   requestBookDetails: RequestBookDetails;
   completeBookMetadata: CompleteBookMetadata;
@@ -71,6 +75,21 @@ function clubOf(ctx: Context & { chat: { id: number } }): ClubId {
 function memberOf(user: User): Member {
   const displayName = [user.first_name, user.last_name].filter(Boolean).join(" ");
   return { id: toMemberId(user.id), displayName };
+}
+
+/** Whether a chat member status means the bot is in the group. */
+function isInGroup(member: ChatMember): boolean {
+  switch (member.status) {
+    case "creator":
+    case "administrator":
+    case "member":
+      return true;
+    case "restricted":
+      return member.is_member;
+    case "left":
+    case "kicked":
+      return false;
+  }
 }
 
 export function createBot(deps: BotDependencies): Bot {
@@ -147,6 +166,21 @@ export function createBot(deps: BotDependencies): Bot {
   clubs.on("message:migrate_to_chat_id", (ctx) =>
     useCases.migrateClub.execute({ from: clubOf(ctx), to: toClubId(ctx.message.migrate_to_chat_id) }),
   );
+  // Its counterpart in the new supergroup. Whichever arrives first moves the Club; the other is a no-op.
+  clubs.on("message:migrate_from_chat_id", (ctx) =>
+    useCases.migrateClub.execute({ from: toClubId(ctx.message.migrate_from_chat_id), to: clubOf(ctx) }),
+  );
+
+  // The bot's own membership (004): joining a group authorizes it only if a Bot operator added the
+  // bot; leaving or being removed revokes it. A promotion while already in the group is no addition.
+  clubs.on("my_chat_member", async (ctx) => {
+    const change = ctx.myChatMember;
+    if (!isInGroup(change.new_chat_member)) {
+      await useCases.revokeClubAuthorization.execute({ clubId: clubOf(ctx) });
+    } else if (!isInGroup(change.old_chat_member)) {
+      await useCases.authorizeClub.execute({ clubId: clubOf(ctx), addedBy: toMemberId(change.from.id) });
+    }
+  });
 
   clubs.command("book_add", (ctx) => addBook(ctx, ctx.match));
 

@@ -22,7 +22,7 @@ describe("setupBot", () => {
     expect(setWebhook?.payload).toMatchObject({
       url: "https://bot.example.workers.dev/",
       secret_token: "s3cret",
-      allowed_updates: ["message", "callback_query"],
+      allowed_updates: ["message", "callback_query", "my_chat_member"],
     });
   });
 

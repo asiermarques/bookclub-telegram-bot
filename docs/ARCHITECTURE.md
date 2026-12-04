@@ -67,6 +67,8 @@ test/
 Implemented (feature 001): `AddBook`, `FetchBookMetadata` (automatic extraction, run in
 `ctx.waitUntil`), `RequestBookDetails` + `CompleteBookMetadata` (manual "Title — Author"
 fallback), `ListBooksAddedBy` + `RemoveBook`, `MigrateClub` (supergroup upgrade).
+Feature 004: `AuthorizeClub` (the bot was added: authorized only if the adder is a Bot operator,
+from the `BotOperators` domain value) and `RevokeClubAuthorization` (the bot left or was removed).
 
 Planned: `SetReadingStatus`, `GetShelf`, `RecommendBook`, `SetClubBook`, `GetClubBook`.
 
@@ -77,6 +79,7 @@ Planned: `SetReadingStatus`, `GetShelf`, `RecommendBook`, `SetClubBook`, `GetClu
 | `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books | D1 (`D1BookRepository`) |
 | `MemberDirectory` | Member display names | D1 (`D1MemberDirectory`) |
 | `ClubMigration` | Move all club-owned rows to a new `chat_id`, idempotently | D1 (`D1ClubMigration`) |
+| `ClubAuthorizations` | Grant (idempotent) and revoke a group's authorization as a Club | D1 (`D1ClubAuthorizations`) |
 | `BookMetadataExtractor` | URL → title, author, cover, ISBN (raw; normalized in the domain) | HTTP (`LinkMetadataExtractor`, guarded fetch + `HTMLRewriter`) |
 | `Clock`, `IdGenerator` | Current time; Book ids (`crypto.randomUUID`) | Composition root |
 | `ReadingRepository` | Reading status per member and book (planned) | D1 |
@@ -87,8 +90,8 @@ Every repository method takes a `ClubId` as a required argument.
 
 ## Data model
 
-Every business table is keyed by `chat_id` (ADR 0004). `members` and `books` exist (migrations
-`0001`–`0003`); the rest is still a draft.
+Every business table is keyed by `chat_id` (ADR 0004). `members`, `books` (migrations
+`0001`–`0003`) and `club_authorizations` (`0004`) exist; the rest is still a draft.
 
 ```sql
 members         (user_id PK, display_name, updated_at)            -- identity only, never queried across clubs
@@ -100,6 +103,7 @@ books           (chat_id, id, canonical_url, isbn NULL, title NULL, author NULL,
                  UNIQUE (chat_id, canonical_url))
                  -- plus partial UNIQUE (chat_id, isbn) and (chat_id, details_request_id) WHERE NOT NULL
                  -- isbn is always stored as ISBN-13 so ISBN-10 and ISBN-13 links dedupe together
+club_authorizations (chat_id PK, authorized_by, authorized_at)    -- groups a Bot operator added the bot to
 readings        (chat_id, user_id, book_id, status, updated_at,
                  PRIMARY KEY (chat_id, user_id, book_id))
 recommendations (chat_id, id, book_id, from_user_id, created_at, PRIMARY KEY (chat_id, id))
@@ -119,6 +123,11 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
   `rmp:<ownerId>:<page>` pages the owner's removal list. The club always comes from the chat.
 - Replies to the bot's own messages and mentions are the only plain messages the bot sees
   (privacy mode on). Mentions are parsed from message entities (`mention`, `text_mention`).
+- `my_chat_member` reports the bot's own membership: a change from out of the group to in it is
+  an addition (`from` is the adder); a change to `left`/`kicked` is a removal. A promotion while
+  already in the group is neither. `allowed_updates` is `message`, `callback_query`, `my_chat_member`.
+- Supergroup upgrades are handled from either side (`migrate_to_chat_id` in the old group,
+  `migrate_from_chat_id` in the new one); `MigrateClub` is idempotent, so the second is a no-op.
 
 ## Testing
 
@@ -138,14 +147,18 @@ There is no end-to-end suite against real Telegram.
 - **Webhook authenticity:** `setWebhook` with `secret_token`; reject requests without the matching header.
 - **Club isolation:** `ClubId` comes only from `ctx.chat.id`; `callback_data` payloads are
   validated against the current club.
+- **Club access (004):** a group is authorized only by a Bot operator adding the bot
+  (`my_chat_member.from`, matched by user id). Bot operators come from the `BOT_OPERATORS`
+  setting; a missing or malformed value means nobody (fail closed). Refusing unauthorized groups
+  is not enforced yet (004 slice 2).
 - **Outbound fetch (SSRF and abuse):** `https` only; reject IP literals, `localhost`,
   single-label and `.local`/`.localhost`/`.internal`/`.home.arpa` hosts, credentials and
   non-standard ports; ~5 s timeout; at most 3 redirects, each revalidated; ~1 MB read cap;
   `text/html` or JSON only.
 - **Untrusted content:** extracted metadata and user text are length-capped and HTML-escaped on render.
 - **SQL:** prepared statements with `.bind()` only.
-- **Secrets:** `BOT_TOKEN`, `WEBHOOK_SECRET` (and the non-sensitive `BOT_INFO`) via
-  `wrangler secret put`; `.dev.vars` locally, git-ignored.
+- **Secrets:** `BOT_TOKEN`, `WEBHOOK_SECRET` (and the non-sensitive `BOT_INFO` and
+  `BOT_OPERATORS`) via `wrangler secret put`; `.dev.vars` locally, git-ignored.
 - **Callbacks:** removal is re-checked in the use case (book in this club, tapper is the adder);
   a button's book id alone grants nothing.
 

@@ -2,10 +2,16 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { toClubId, toMemberId } from "../../../domain/club.ts";
 import { D1BookRepository } from "./d1-book-repository.ts";
+import { D1ClubAuthorizations } from "./d1-club-authorizations.ts";
 import { D1ClubMigration } from "./d1-club-migration.ts";
 
 const books = new D1BookRepository(env.DB);
 const migration = new D1ClubMigration(env.DB);
+const authorizations = new D1ClubAuthorizations(env.DB);
+
+async function authorizedBy(chatId: number): Promise<number | null> {
+  return env.DB.prepare("SELECT authorized_by FROM club_authorizations WHERE chat_id = ?").bind(chatId).first<number>("authorized_by");
+}
 
 async function add(clubId: number, id: string, url: string) {
   await books.addIfAbsent({
@@ -42,6 +48,27 @@ describe("D1ClubMigration.moveClub", () => {
     await migration.moveClub(toClubId(-23), toClubId(-24));
     await migration.moveClub(toClubId(-23), toClubId(-24));
     expect(await urlsOf(-24)).toEqual(["https://example.com/1"]);
+  });
+
+  it("moves the Club's authorization, idempotently (004 US-002)", async () => {
+    await authorizations.grant(toClubId(-27), toMemberId(7), new Date(0));
+    await migration.moveClub(toClubId(-27), toClubId(-28));
+    await migration.moveClub(toClubId(-27), toClubId(-28));
+    expect(await authorizedBy(-27)).toBeNull();
+    expect(await authorizedBy(-28)).toBe(7);
+  });
+
+  it("leaves the new Club unauthorized when the old one wasn't", async () => {
+    await migration.moveClub(toClubId(-29), toClubId(-30));
+    expect(await authorizedBy(-30)).toBeNull();
+  });
+
+  it("keeps the new Club's own authorization when both are authorized", async () => {
+    await authorizations.grant(toClubId(-31), toMemberId(7), new Date(0));
+    await authorizations.grant(toClubId(-32), toMemberId(8), new Date(0));
+    await migration.moveClub(toClubId(-31), toClubId(-32));
+    expect(await authorizedBy(-31)).toBeNull();
+    expect(await authorizedBy(-32)).toBe(8);
   });
 
   it("keeps a single Book when the new Club already has the same link", async () => {

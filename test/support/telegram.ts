@@ -121,6 +121,36 @@ export function callbackQueryUpdate(options: {
   } as Update;
 }
 
+type BotMemberStatus = "member" | "administrator" | "left" | "kicked";
+
+/** A `my_chat_member` update: `from` changed the bot's status in the group. */
+export function botMembershipUpdate(options: {
+  chatId: number;
+  from: User;
+  oldStatus: BotMemberStatus;
+  newStatus: BotMemberStatus;
+  botId?: number;
+  chatType?: "group" | "supergroup";
+}): Update {
+  const bot: User = { ...TEST_BOT_INFO, id: options.botId ?? TEST_BOT_INFO.id };
+  const member = (status: BotMemberStatus) =>
+    status === "administrator"
+      ? { status, user: bot, can_be_edited: false, is_anonymous: false, can_manage_chat: true }
+      : status === "kicked"
+        ? { status, user: bot, until_date: 0 }
+        : { status, user: bot };
+  return {
+    update_id: nextUpdateId++,
+    my_chat_member: {
+      chat: { id: options.chatId, type: options.chatType ?? "supergroup", title: "Club" },
+      from: options.from,
+      date: 0,
+      old_chat_member: member(options.oldStatus),
+      new_chat_member: member(options.newStatus),
+    },
+  } as Update;
+}
+
 export function callsOf(calls: ApiCall[], method: string): ApiCall[] {
   return calls.filter((call) => call.method === method);
 }

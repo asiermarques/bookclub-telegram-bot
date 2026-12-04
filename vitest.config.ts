@@ -19,6 +19,7 @@ export default defineConfig({
               bindings: {
                 BOT_TOKEN: "123456:TEST-TOKEN",
                 WEBHOOK_SECRET: "test-webhook-secret",
+                BOT_OPERATORS: "101", // ALICE in test/support/telegram.ts
                 BOT_INFO: JSON.stringify({
                   id: 123456,
                   is_bot: true,

@@ -2,7 +2,7 @@ import type { Update } from "grammy/types";
 import { describe, expect, it } from "vitest";
 import { botFixture } from "../../../../test/support/bot-fixture.ts";
 import { toClubId, toMemberId } from "../../../domain/club.ts";
-import { ALICE, BOB, CLUB_A, CLUB_B, callbackQueryUpdate, callsOf, lastText, messageUpdate, privateMessageUpdate, TEST_BOT_INFO } from "../../../../test/support/telegram.ts";
+import { ALICE, BOB, CLUB_A, CLUB_B, botMembershipUpdate, callbackQueryUpdate, callsOf, lastText, messageUpdate, privateMessageUpdate, TEST_BOT_INFO } from "../../../../test/support/telegram.ts";
 
 describe("private chats", () => {
   it.each(["/book_add https://example.com/books/1", "/book_remove", "/start", "hello"])(
@@ -72,6 +72,87 @@ describe("supergroup migration", () => {
     } as Update);
 
     expect(books.books.map((book) => book.clubId)).toEqual([-100777]);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("supergroup migration seen from the new supergroup (004 US-002)", () => {
+  it("moves the Club's Books and authorization on migrate_from_chat_id, without replying", async () => {
+    const { bot, calls, books, authorizations } = botFixture();
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member", chatType: "group" }));
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, chatType: "group", text: "/book_add https://example.com/books/1" }));
+    calls.length = 0;
+
+    await bot.handleUpdate({
+      update_id: 78,
+      message: { message_id: 1, date: 0, chat: { id: -100777, type: "supergroup", title: "Club" }, from: ALICE, migrate_from_chat_id: CLUB_A },
+    } as Update);
+
+    expect(books.books.map((book) => book.clubId)).toEqual([-100777]);
+    expect([...authorizations.byClub.keys()]).toEqual([-100777]);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("bot membership changes (004 US-001)", () => {
+  it.each(["member", "administrator"] as const)("authorizes the Club when a Bot operator adds the bot as %s, silently", async (newStatus) => {
+    const { bot, calls, authorizations } = botFixture();
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus }));
+    expect(authorizations.byClub.get(toClubId(CLUB_A))?.by).toBe(ALICE.id);
+    expect(calls).toEqual([]);
+  });
+
+  it("authorizes a basic group as well as a supergroup", async () => {
+    const { bot, authorizations } = botFixture();
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member", chatType: "group" }));
+    expect(authorizations.byClub.has(toClubId(CLUB_A))).toBe(true);
+  });
+
+  it("does not authorize the Club when someone who isn't a Bot operator adds the bot", async () => {
+    const { bot, authorizations } = botFixture();
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: BOB, oldStatus: "left", newStatus: "member" }));
+    expect(authorizations.byClub.size).toBe(0);
+  });
+
+  it("does not authorize anything when no Bot operators are configured", async () => {
+    const { bot, authorizations } = botFixture({ operators: "" });
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member" }));
+    expect(authorizations.byClub.size).toBe(0);
+  });
+
+  it("treats a promotion of the bot already in the group as no addition", async () => {
+    const { bot, authorizations } = botFixture();
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member" }));
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: BOB, oldStatus: "member", newStatus: "administrator" }));
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_B, from: ALICE, oldStatus: "member", newStatus: "administrator" }));
+    expect(authorizations.byClub.get(toClubId(CLUB_A))?.by).toBe(ALICE.id);
+    expect(authorizations.byClub.has(toClubId(CLUB_B))).toBe(false);
+  });
+
+  it.each(["left", "kicked"] as const)("revokes the authorization when the bot's status becomes %s, keeping the Books", async (newStatus) => {
+    const { bot, authorizations, books } = botFixture();
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member" }));
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_add https://example.com/books/1" }));
+
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: BOB, oldStatus: "administrator", newStatus }));
+
+    expect(authorizations.byClub.size).toBe(0);
+    expect(books.books).toHaveLength(1);
+  });
+
+  it("ignores membership changes in private chats (a user blocking the bot)", async () => {
+    const { bot, calls, authorizations } = botFixture();
+    await bot.handleUpdate({
+      update_id: 79,
+      my_chat_member: {
+        chat: { id: ALICE.id, type: "private", first_name: "Alice" },
+        from: ALICE,
+        date: 0,
+        old_chat_member: { status: "member", user: TEST_BOT_INFO },
+        new_chat_member: { status: "kicked", user: TEST_BOT_INFO, until_date: 0 },
+      },
+    } as Update);
+    expect(authorizations.byClub.size).toBe(0);
     expect(calls).toEqual([]);
   });
 });

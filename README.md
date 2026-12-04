@@ -25,6 +25,7 @@ npm run db:migrate:remote
 npm run deploy
 npx wrangler secret put BOT_TOKEN
 npx wrangler secret put WEBHOOK_SECRET
+npx wrangler secret put BOT_OPERATORS     # your Telegram user id (comma-separated for several)
 WEBHOOK_URL=https://<worker>.workers.dev/ npm run bot:setup   # needs BOT_TOKEN and WEBHOOK_SECRET in the env
 npx wrangler secret put BOT_INFO          # the JSON that bot:setup printed
 ```

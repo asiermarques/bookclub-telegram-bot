@@ -4,9 +4,10 @@ How to use the book club bot inside a Telegram group. For deployment and operato
 [`SETUP.md`](SETUP.md); for the full product scope, see [`PRODUCT.md`](PRODUCT.md).
 
 The bot turns a Telegram group into a **Club**: members add the books they want to read by
-pasting a link, and the bot stores the title, author and cover. Today three commands work:
-`/book_add`, `/book_remove` and `/book_shelf`. Reading tracking, recommendations and the club book are planned
-(see [Coming soon](#coming-soon)).
+pasting a link, and the bot stores the title, author and cover, and members say what they want
+to read, are reading, finished or abandoned. Today these commands work: `/book_add`,
+`/book_remove`, `/book_shelf`, `/book_want`, `/book_reading`, `/book_done` and `/book_abandon`.
+Recommendations and the club book are planned (see [Coming soon](#coming-soon)).
 
 Bot messages are in English.
 
@@ -17,6 +18,7 @@ Bot messages are in English.
 | Club | A Telegram group authorized to use the bot. Each club has its own data; nothing is shared between clubs. |
 | Member | Anyone in the group who uses the bot. |
 | Book | A book added to the club from its link. The same book in two clubs is two separate Books. |
+| Reading status | Where a member stands with a book: wants to read it, is reading it, finished it or abandoned it. One per member and book. |
 | Bot operator | A Telegram user allowed by the deployment to authorize groups. Unrelated to being a group admin. |
 
 ## Getting started
@@ -42,6 +44,10 @@ Other cases:
 | `/book_add <link>` | Adds a book to the club from its link. |
 | `/book_remove` | Shows the books you added; tap one to remove it. |
 | `/book_shelf` | Lists the club's books. `/book_shelf mine` lists only the ones you added. |
+| `/book_want` | Pick a club book you want to read. |
+| `/book_reading` | Pick a club book you're reading. |
+| `/book_done` | Pick a club book you finished. |
+| `/book_abandon` | Pick a club book you abandoned. |
 
 You can also mention the bot instead of using a command, when Telegram delivers the mention:
 `@<bot> add <link>` and `@<bot> remove`. Any other text after the mention gets the list of
@@ -96,6 +102,20 @@ Dune — Frank Herbert
 - Anyone can tap the buttons. Turning the pages of someone's list keeps showing their books.
 - The list is read again on every tap, so it always reflects books added or removed since.
 
+### Track your reading: `/book_want`, `/book_reading`, `/book_done`, `/book_abandon`
+
+- The bot shows a keyboard with the club's books, most recently added first, 10 per page, with
+  « Previous / Next » buttons when there are more. A book without a title shows its link label.
+- Tap a book to set **your** status on it: whoever taps gets the status, not only the member who
+  sent the command. The keyboard stays, so everyone can use the same one.
+- The bot confirms in the group, for example "📖 Alice is reading **Dune — Frank Herbert**."
+- You have one status per book. Picking the same book with another command replaces it (e.g.
+  `/book_reading` and later `/book_done`).
+- **Took it back?** Tap **Clear my status** under any confirmation for that book: it clears
+  *your* status on it, whoever's confirmation it is. If you had none, only you are told so.
+- If the club has no books, the bot suggests `/book_add`. A button for a book that was removed
+  since just says the book no longer exists. Removing a book removes everyone's status on it.
+
 ## Privacy
 
 - The bot runs with Telegram **privacy mode on**: it doesn't read regular group conversation,
@@ -108,7 +128,6 @@ Planned, not available yet (see [`PRODUCT.md`](PRODUCT.md)):
 
 | Command | Purpose |
 |---|---|
-| `/book_want`, `/book_reading`, `/book_done`, `/book_abandon` | Set your reading status for a club book. |
 | `/book_shelf` (more) | Also see who in the club is reading what, and the current club book. |
 | `/book_recommend` | Recommend a club book to the club, optionally mentioning members. |
 | `/book_club` | Show or set the book the club reads together. |

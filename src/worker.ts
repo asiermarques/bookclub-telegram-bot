@@ -5,9 +5,11 @@ import { D1ClubAuthorizations } from "./adapters/outbound/d1/d1-club-authorizati
 import { D1ClubMigration } from "./adapters/outbound/d1/d1-club-migration.ts";
 import { D1BookRepository } from "./adapters/outbound/d1/d1-book-repository.ts";
 import { D1MemberDirectory } from "./adapters/outbound/d1/d1-member-directory.ts";
+import { D1ReadingRepository } from "./adapters/outbound/d1/d1-reading-repository.ts";
 import { LinkMetadataExtractor } from "./adapters/outbound/metadata/link-metadata-extractor.ts";
 import { AddBook } from "./application/add-book.ts";
 import { AuthorizeClub } from "./application/authorize-club.ts";
+import { ClearReadingStatus } from "./application/clear-reading-status.ts";
 import { CheckClubAuthorization } from "./application/check-club-authorization.ts";
 import { CompleteBookMetadata } from "./application/complete-book-metadata.ts";
 import { FetchBookMetadata } from "./application/fetch-book-metadata.ts";
@@ -17,6 +19,7 @@ import { MigrateClub } from "./application/migrate-club.ts";
 import { RemoveBook } from "./application/remove-book.ts";
 import { RequestBookDetails } from "./application/request-book-details.ts";
 import { RevokeClubAuthorization } from "./application/revoke-club-authorization.ts";
+import { SetReadingStatus } from "./application/set-reading-status.ts";
 import type { Clock, IdGenerator } from "./application/ports/system.ts";
 import { BotOperators } from "./domain/bot-operators.ts";
 
@@ -53,6 +56,7 @@ export default {
     const books = new D1BookRepository(env.DB);
     const members = new D1MemberDirectory(env.DB);
     const authorizations = new D1ClubAuthorizations(env.DB);
+    const readings = new D1ReadingRepository(env.DB);
     const bot = createBot({
       token: env.BOT_TOKEN,
       botInfo: JSON.parse(env.BOT_INFO) as BotFullInfo,
@@ -68,6 +72,8 @@ export default {
         listBooksAddedBy: new ListBooksAddedBy(books),
         removeBook: new RemoveBook(books),
         listShelfBooks: new ListShelfBooks(books, members),
+        setReadingStatus: new SetReadingStatus(books, readings, members, systemClock),
+        clearReadingStatus: new ClearReadingStatus(books, readings),
       },
       waitUntil: (task) => ctx.waitUntil(task),
     });

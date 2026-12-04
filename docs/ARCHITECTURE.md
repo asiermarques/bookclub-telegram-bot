@@ -74,22 +74,25 @@ Feature 004: `AuthorizeClub` (the bot was added: authorized only if the adder is
 from the `BotOperators` domain value), `RevokeClubAuthorization` (the bot left or was removed)
 and `CheckClubAuthorization` (the gate in front of every group interaction).
 Feature 005: `ListShelfBooks` (one page of the Club's Books, or of those one Member added, newest
-first; out-of-range pages are clamped to the last one).
+first; out-of-range pages are clamped to the last one). It also pages the keyboards of the
+Reading status commands.
+Feature 002: `SetReadingStatus` (the tapper's status on a Book of the Club, replacing any previous
+one; records the Member's name) and `ClearReadingStatus` (deletes the tapper's Reading on a Book).
 
-Planned: `SetReadingStatus`, Readings on the Shelf (extending `ListShelfBooks`), `RecommendBook`,
-`SetClubBook`, `GetClubBook`.
+Planned: Readings on the Shelf (extending `ListShelfBooks`), `RecommendBook`, `SetClubBook`,
+`GetClubBook`.
 
 ### Ports
 
 | Port | Purpose | Adapter |
 |---|---|---|
-| `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books; count and pages newest first (optionally one adder's) | D1 (`D1BookRepository`) |
+| `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books; count and pages newest first (optionally one adder's); removal (with the Book's Readings, one batch) | D1 (`D1BookRepository`) |
+| `ReadingRepository` | Set a Member's status on a Book (upsert, only while the Book is in the Club, in one statement) and clear it | D1 (`D1ReadingRepository`) |
 | `MemberDirectory` | Member display names (record; look up, e.g. to name a Member's list on the Shelf) | D1 (`D1MemberDirectory`) |
 | `ClubMigration` | Move all club-owned rows to a new `chat_id`, idempotently | D1 (`D1ClubMigration`) |
 | `ClubAuthorizations` | Grant (idempotent), revoke and check a group's authorization as a Club | D1 (`D1ClubAuthorizations`) |
 | `BookMetadataExtractor` | URL → title, author, cover, ISBN (raw; normalized in the domain) | HTTP (`LinkMetadataExtractor`, guarded fetch + `HTMLRewriter`) |
 | `Clock`, `IdGenerator` | Current time; Book ids (`crypto.randomUUID`) | Composition root |
-| `ReadingRepository` | Reading status per member and book (planned) | D1 |
 | `RecommendationRepository` | Recommendations within a club (planned) | D1 |
 | `ClubBookRepository` | Active club book and its history (planned) | D1 |
 
@@ -98,7 +101,7 @@ Every repository method takes a `ClubId` as a required argument.
 ## Data model
 
 Every business table is keyed by `chat_id` (ADR 0004). `members`, `books` (migrations
-`0001`–`0003`) and `club_authorizations` (`0004`) exist; the rest is still a draft.
+`0001`–`0003`), `club_authorizations` (`0004`) and `readings` (`0006`) exist; the rest is still a draft.
 
 ```sql
 members         (user_id PK, display_name, updated_at)            -- identity only, never queried across clubs
@@ -114,8 +117,9 @@ books           (chat_id, id, canonical_url, isbn NULL, title NULL, author NULL,
                  -- serve the Shelf's pages (0005)
 club_authorizations (chat_id PK, authorized_by, authorized_at)    -- groups a Bot operator added the bot to;
                                                                   -- read by the gate on every group interaction
-readings        (chat_id, user_id, book_id, status, updated_at,
-                 PRIMARY KEY (chat_id, user_id, book_id))
+readings        (chat_id, user_id, book_id, status, updated_at,   -- status: want_to_read | reading | finished | abandoned
+                 PRIMARY KEY (chat_id, user_id, book_id))          -- one Reading per Member and Book
+                 -- index (chat_id, book_id); deleted with their Book, moved with it on a supergroup upgrade
 recommendations (chat_id, id, book_id, from_user_id, created_at, PRIMARY KEY (chat_id, id))
 recommendation_targets (chat_id, recommendation_id, to_user_id)
 club_books      (chat_id, book_id, set_by, set_at, closed_at NULL)
@@ -132,7 +136,9 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
 - `callback_data` carries ids only (≤ 64 bytes): `rm:<bookId>` removes a book,
   `rmp:<ownerId>:<page>` pages the owner's removal list; on the Shelf, `sh:a:<page>` shows a page
   of all the club's Books, `sh:m:<memberId>:<page>` a page of one Member's, and `sh:me` the
-  tapper's ("My books"). The club always comes from the chat.
+  tapper's ("My books"). Reading status: `rd:<s>:<bookId>` sets status `<s>` (`w`ant, `r`eading,
+  `f`inished, `a`bandoned) for the tapper, `rdp:<s>:<page>` pages that keyboard, and
+  `rdc:<bookId>` clears the tapper's status. The club always comes from the chat.
 - Edits that change nothing (Telegram's "message is not modified", e.g. a Shelf button tapped
   twice) are treated as done.
 - Replies to the bot's own messages and mentions are the only plain messages the bot sees
@@ -183,7 +189,8 @@ There is no end-to-end suite against real Telegram.
 - **Secrets:** `BOT_TOKEN`, `WEBHOOK_SECRET` (and the non-sensitive `BOT_INFO` and
   `BOT_OPERATORS`) via `wrangler secret put`; `.dev.vars` locally, git-ignored.
 - **Callbacks:** removal is re-checked in the use case (book in this club, tapper is the adder);
-  a button's book id alone grants nothing.
+  Reading status buttons only act for the tapper, on a book found in this club. A button's book
+  id alone grants nothing.
 
 ## Platform limits (Workers Free)
 

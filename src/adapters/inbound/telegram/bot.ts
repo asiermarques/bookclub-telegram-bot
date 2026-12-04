@@ -2,6 +2,7 @@ import { type Api, Bot, type Context, GrammyError } from "grammy";
 import type { BotFullInfo, ChatMember, User } from "grammy/types";
 import type { AddBook } from "../../../application/add-book.ts";
 import type { AuthorizeClub } from "../../../application/authorize-club.ts";
+import type { ClearReadingStatus } from "../../../application/clear-reading-status.ts";
 import type { CheckClubAuthorization } from "../../../application/check-club-authorization.ts";
 import type { CompleteBookMetadata } from "../../../application/complete-book-metadata.ts";
 import type { FetchBookMetadata } from "../../../application/fetch-book-metadata.ts";
@@ -11,8 +12,10 @@ import type { MigrateClub } from "../../../application/migrate-club.ts";
 import type { RemoveBook } from "../../../application/remove-book.ts";
 import type { RequestBookDetails } from "../../../application/request-book-details.ts";
 import type { RevokeClubAuthorization } from "../../../application/revoke-club-authorization.ts";
+import type { SetReadingStatus } from "../../../application/set-reading-status.ts";
 import { type Book, bookLabel } from "../../../domain/book.ts";
 import { type ClubId, type Member, type MemberId, toClubId, toMemberId } from "../../../domain/club.ts";
+import type { ReadingStatus } from "../../../domain/reading.ts";
 import {
   ADD_USAGE,
   bookAdded,
@@ -26,14 +29,27 @@ import {
   DETAILS_PLACEHOLDER,
   detailsRequest,
   MENTION_HELP,
+  NO_BOOKS_IN_CLUB,
+  noReadingToClear,
   NOT_YOUR_LIST,
   NOTHING_TO_REMOVE,
   ONLY_ADDER_CAN_REMOVE,
   PRIVATE_BOT_NOTICE,
   PRIVATE_CHAT_NOTICE,
+  readingCleared,
+  readingPrompt,
+  readingSet,
   REMOVE_PROMPT,
 } from "./copy.ts";
 import { textAfterBotMention } from "./mention.ts";
+import {
+  CLEAR_READING_DATA,
+  clearStatusKeyboard,
+  READING_PAGE_DATA,
+  READING_STATUS_DATA,
+  readingKeyboard,
+  statusOfCode,
+} from "./reading-keyboard.ts";
 import { REMOVE_BOOK_DATA, REMOVE_PAGE_DATA, removeKeyboard } from "./remove-keyboard.ts";
 import { SHELF_MEMBER_PAGE_DATA, SHELF_MINE_DATA, SHELF_PAGE_DATA, shelfReply } from "./shelf-message.ts";
 
@@ -49,6 +65,8 @@ export interface BotUseCases {
   listBooksAddedBy: ListBooksAddedBy;
   removeBook: RemoveBook;
   listShelfBooks: ListShelfBooks;
+  setReadingStatus: SetReadingStatus;
+  clearReadingStatus: ClearReadingStatus;
 }
 
 export interface BotDependencies {
@@ -207,6 +225,16 @@ export function createBot(deps: BotDependencies): Bot {
     await ctx.reply(text, options);
   }
 
+  /** A Reading status command (002): a keyboard of the Club's Books, newest first, for any Member to tap. */
+  async function offerBooksForStatus(ctx: ClubMessageContext, status: ReadingStatus): Promise<void> {
+    const shelf = await useCases.listShelfBooks.execute({ clubId: clubOf(ctx), page: 0 });
+    if (shelf.total === 0) {
+      await ctx.reply(NO_BOOKS_IN_CLUB);
+      return;
+    }
+    await ctx.reply(readingPrompt(status), { reply_markup: readingKeyboard(shelf, status) });
+  }
+
   const bot = new Bot(deps.token, { botInfo: deps.botInfo });
 
   // Private chats expose no Club data (ADR 0004): every message gets the private-bot notice (004 FR-007).
@@ -253,6 +281,11 @@ export function createBot(deps: BotDependencies): Bot {
 
   clubs.command("book_shelf", (ctx) => showShelf(ctx, ctx.match));
 
+  clubs.command("book_want", (ctx) => offerBooksForStatus(ctx, "want_to_read"));
+  clubs.command("book_reading", (ctx) => offerBooksForStatus(ctx, "reading"));
+  clubs.command("book_done", (ctx) => offerBooksForStatus(ctx, "finished"));
+  clubs.command("book_abandon", (ctx) => offerBooksForStatus(ctx, "abandoned"));
+
   // Mention aliases (FR-011): "@bot add <url>", "@bot remove". Only when Telegram delivers them.
   clubs.on("message:text", async (ctx, next) => {
     const args = textAfterBotMention(ctx.msg.text, ctx.msg.entities ?? [], ctx.me);
@@ -295,6 +328,55 @@ export function createBot(deps: BotDependencies): Bot {
   clubs.callbackQuery(SHELF_MINE_DATA, async (ctx) => {
     const { text, options } = await shelfFor(ctx, ctx.from, 0, toMemberId(ctx.from.id));
     await editIgnoringUnchanged(() => ctx.editMessageText(text, options));
+    await ctx.answerCallbackQuery();
+  });
+
+  // A Reading status keyboard is shared: whoever taps a Book sets their own status (002 BR-002), and
+  // the keyboard stays for the others. Any Member can turn its pages; each tap reads the page afresh.
+  clubs.callbackQuery(READING_STATUS_DATA, async (ctx) => {
+    const result = await useCases.setReadingStatus.execute({
+      clubId: clubOf(ctx),
+      member: memberOf(ctx.from),
+      bookId: ctx.match[2] ?? "",
+      status: statusOfCode(ctx.match[1] ?? ""),
+    });
+    if (result.kind === "book_not_found") {
+      await ctx.answerCallbackQuery({ text: BOOK_NO_LONGER_EXISTS });
+      return;
+    }
+    await ctx.reply(readingSet(memberOf(ctx.from).displayName, bookLabel(result.book), result.status), {
+      ...HTML,
+      reply_markup: clearStatusKeyboard(result.book.id),
+    });
+    await ctx.answerCallbackQuery();
+  });
+
+  // "Clear my status" on a confirmation clears the tapper's own status, whoever's confirmation it is
+  // (002 US-003). Nothing to clear is only told to the tapper, to keep the group quiet.
+  clubs.callbackQuery(CLEAR_READING_DATA, async (ctx) => {
+    const result = await useCases.clearReadingStatus.execute({ clubId: clubOf(ctx), memberId: toMemberId(ctx.from.id), bookId: ctx.match[1] ?? "" });
+    switch (result.kind) {
+      case "cleared":
+        await ctx.reply(readingCleared(memberOf(ctx.from).displayName, bookLabel(result.book)), HTML);
+        await ctx.answerCallbackQuery();
+        return;
+      case "no_reading":
+        await ctx.answerCallbackQuery({ text: noReadingToClear(bookLabel(result.book)) });
+        return;
+      case "book_not_found":
+        await ctx.answerCallbackQuery({ text: BOOK_NO_LONGER_EXISTS });
+        return;
+    }
+  });
+
+  clubs.callbackQuery(READING_PAGE_DATA, async (ctx) => {
+    const status = statusOfCode(ctx.match[1] ?? "");
+    const shelf = await useCases.listShelfBooks.execute({ clubId: clubOf(ctx), page: Number(ctx.match[2]) });
+    await editIgnoringUnchanged(() =>
+      shelf.total === 0
+        ? ctx.editMessageText(NO_BOOKS_IN_CLUB)
+        : ctx.editMessageReplyMarkup({ reply_markup: readingKeyboard(shelf, status) }),
+    );
     await ctx.answerCallbackQuery();
   });
 

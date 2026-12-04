@@ -98,7 +98,11 @@ export class D1BookRepository implements BookRepository {
   }
 
   async remove(clubId: ClubId, bookId: BookId): Promise<boolean> {
-    const result = await this.db.prepare("DELETE FROM books WHERE chat_id = ? AND id = ?").bind(clubId, bookId).run();
-    return result.meta.changes > 0;
+    // One batch = one transaction: the Book never goes without its Readings, or the reverse (001 BR-005).
+    const [, removed] = await this.db.batch([
+      this.db.prepare("DELETE FROM readings WHERE chat_id = ? AND book_id = ?").bind(clubId, bookId),
+      this.db.prepare("DELETE FROM books WHERE chat_id = ? AND id = ?").bind(clubId, bookId),
+    ]);
+    return (removed?.meta.changes ?? 0) > 0;
   }
 }

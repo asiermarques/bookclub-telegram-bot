@@ -5,8 +5,8 @@ import type { BookRepository } from "./ports/book-repository.ts";
 export type RemoveBookResult = { kind: "removed"; book: Book } | { kind: "not_adder" } | { kind: "not_found" };
 
 /**
- * Only the Member who added a Book can remove it (BR-004). Removing a Book must also remove its
- * Readings (BR-005) once Readings exist (requirement 002).
+ * Only the Member who added a Book can remove it (BR-004). The repository removes the Book's
+ * Readings with it (BR-005).
  */
 export class RemoveBook {
   constructor(private readonly books: BookRepository) {}

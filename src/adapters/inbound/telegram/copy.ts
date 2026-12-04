@@ -1,5 +1,6 @@
 /** All user-facing bot copy (English, decided for the MVP). Keep it out of the domain. */
 
+import type { ReadingStatus } from "../../../domain/reading.ts";
 import { BOOK_COMMANDS } from "./commands.ts";
 
 export function escapeHtml(text: string): string {
@@ -69,7 +70,8 @@ export const MY_BOOKS = "My books";
 /** Marks the Shelf toggle button of the list being shown. */
 export const shownList = (label: string) => `✓ ${label}`;
 
-export const EMPTY_SHELF = "There are no books in this club yet. Add one with /book_add followed by its link.";
+/** For a Club without Books: on the Shelf and instead of a Reading status keyboard (002 FR-005). */
+export const NO_BOOKS_IN_CLUB = "There are no books in this club yet. Add one with /book_add followed by its link.";
 
 /** Shelf entries are capped so a full page stays far below Telegram's 4096-character limit. */
 const MAX_SHELF_NAME = 120;
@@ -113,6 +115,36 @@ export function shelfMessage({
   });
   return [header, "", ...lines].join("\n");
 }
+
+const READING_PROMPTS: Record<ReadingStatus, string> = {
+  want_to_read: "Which book do you want to read?",
+  reading: "Which book are you reading?",
+  finished: "Which book did you finish?",
+  abandoned: "Which book did you abandon?",
+};
+
+/** Above the keyboard of the Club's Books shown by a Reading status command. */
+export const readingPrompt = (status: ReadingStatus) => READING_PROMPTS[status];
+
+const READING_SET: Record<ReadingStatus, (name: string, book: string) => string> = {
+  want_to_read: (name, book) => `🔖 ${name} wants to read ${book}.`,
+  reading: (name, book) => `📖 ${name} is reading ${book}.`,
+  finished: (name, book) => `✅ ${name} finished ${book}.`,
+  abandoned: (name, book) => `💤 ${name} abandoned ${book}.`,
+};
+
+/** HTML: posted in the group when a Member sets their Reading status on a Book (002 FR-004). */
+export const readingSet = (memberName: string, label: string, status: ReadingStatus) =>
+  READING_SET[status](escapeHtml(memberName), b(label));
+
+/** The button on a status confirmation: clears the status of whoever taps it (002 US-003). */
+export const CLEAR_MY_STATUS = "Clear my status";
+
+/** HTML: posted in the group when a Member clears their Reading status on a Book. */
+export const readingCleared = (memberName: string, label: string) => `↩️ ${escapeHtml(memberName)} cleared their status on ${b(label)}.`;
+
+/** Plain text, a button toast (≤ 200 characters): "Clear my status" tapped by a Member without a Reading on the Book. */
+export const noReadingToClear = (label: string) => `You have no status on ${truncate(label, 150)}.`;
 
 /** Plain text (no parse_mode): the reply to a mention the bot doesn't understand. */
 export const MENTION_HELP = ["Here's what I can do:", ...BOOK_COMMANDS.map((c) => `/${c.command} — ${c.description}`)].join("\n");

@@ -18,7 +18,7 @@ or a store.
 | **Reading status** | One of: `want_to_read`, `reading`, `finished`, `abandoned`. |
 | **Recommendation** | A member recommending a book to the club, optionally addressed to specific members. |
 | **Club book** | The single book the club is currently reading together. At most one active per club. |
-| **Shelf** | The club's list of its Books (all of them, or those one member added) and, once reading tracking exists, who is reading what. |
+| **Shelf** | The club's list of its Books (all of them, or those one member added) and, planned (requisites 003), who is reading what. |
 | **Bot operator** | A Telegram user, identified by user id, whom the deployment allows to authorize groups as clubs by adding the bot. Not a Telegram role: unrelated to a group's owner or admins. |
 
 ## Features
@@ -43,12 +43,23 @@ or a store.
 - `/book_remove` — shows an inline keyboard with only the books the requesting member added in
   this club; tapping one removes it. Only the member who added a book can remove it (group admins
   included: no exception). There is no undo.
-- Removing a book also removes every reading of it in the club (applies once reading tracking exists).
+- Removing a book also removes every reading of it in the club.
 
 ### Track reading
-- `/book_reading`, `/book_done`, `/book_want`, `/book_abandon` — the member picks a book
-  from an inline keyboard of the club's books and gets that reading status.
-- A member has at most one reading status per book.
+- `/book_want`, `/book_reading`, `/book_done`, `/book_abandon` — show an inline keyboard of the
+  club's books (most recently added first, 10 per page, « Previous / Next » buttons that edit the
+  keyboard). Tapping a book sets that reading status (`want_to_read`, `reading`, `finished`,
+  `abandoned`) for the **member who taps**, whoever ran the command. The keyboard stays in place
+  so other members can use it, and anyone can turn its pages.
+- A member has at most one reading status per book: picking a book again with another command
+  replaces the status.
+- Every tap posts a short group confirmation naming the member, the book and the new status.
+  It carries a **Clear my status** button that clears the status of whoever taps it on that
+  book (leaving no reading) and posts a confirmation. A member with no status on the book only
+  gets a private toast saying so.
+- A club with no books gets a hint to use `/book_add`. Tapping a book that was removed since
+  creates nothing and says the book no longer exists.
+- No ratings, progress, dates or notifications (requisites 002 non-goals).
 
 ### Shelf
 - `/book_shelf` — lists the club's Books, most recently added first, 10 per page, with
@@ -63,7 +74,7 @@ or a store.
   longer exists shows the last one. Any member can tap the buttons.
 - A club with no Books gets a hint to use `/book_add`; a member who added none is told so, and
   keeps the toggle to switch back.
-- Planned (requisites 003): who is reading what, once reading tracking exists, and the current
+- Planned (requisites 003): who is reading what (Readings exist since 002), and the current
   club book.
 
 ### Recommend

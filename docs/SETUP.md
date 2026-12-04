@@ -187,7 +187,8 @@ group can be authorized.
 
 1. `setWebhook` with the Worker URL, the `secret_token`, and `allowed_updates` limited to
    `message`, `callback_query` and `my_chat_member` (the bot being added to or removed from a group).
-2. `setMyCommands` for all group chats (`/book_add`, `/book_remove`).
+2. `setMyCommands` for all group chats (every `/book_*` command, so they autocomplete).
+   Re-run it after an upgrade that adds commands.
 3. `getMe`, printed as one line of JSON: that is the `BOT_INFO` value.
 
 Read the values into the shell without echoing them, so they don't end up in the history:

@@ -5,6 +5,8 @@ import { RequestBookDetails } from "../../src/application/request-book-details.t
 import { ListBooksAddedBy } from "../../src/application/list-books-added-by.ts";
 import { RemoveBook } from "../../src/application/remove-book.ts";
 import { ListShelfBooks } from "../../src/application/list-shelf-books.ts";
+import { ClearReadingStatus } from "../../src/application/clear-reading-status.ts";
+import { SetReadingStatus } from "../../src/application/set-reading-status.ts";
 import { MigrateClub } from "../../src/application/migrate-club.ts";
 import { AuthorizeClub } from "../../src/application/authorize-club.ts";
 import { CheckClubAuthorization } from "../../src/application/check-club-authorization.ts";
@@ -12,7 +14,7 @@ import { RevokeClubAuthorization } from "../../src/application/revoke-club-autho
 import { BotOperators } from "../../src/domain/bot-operators.ts";
 import { toClubId, toMemberId } from "../../src/domain/club.ts";
 import { createBot } from "../../src/adapters/inbound/telegram/bot.ts";
-import { FakeMetadataExtractor, fixedClock, InMemoryBookRepository, InMemoryClubAuthorizations, InMemoryMemberDirectory, sequentialIds } from "./in-memory.ts";
+import { FakeMetadataExtractor, fixedClock, InMemoryBookRepository, InMemoryClubAuthorizations, InMemoryMemberDirectory, InMemoryReadingRepository, sequentialIds } from "./in-memory.ts";
 import { ALICE, CLUB_A, CLUB_B, recordApiCalls, TEST_BOT_INFO } from "./telegram.ts";
 
 /**
@@ -25,7 +27,8 @@ export function botFixture({
   operators = String(ALICE.id),
   authorizedClubs = [CLUB_A, CLUB_B],
 }: { operators?: string; authorizedClubs?: number[] } = {}) {
-  const books = new InMemoryBookRepository();
+  const readings = new InMemoryReadingRepository();
+  const books = new InMemoryBookRepository(readings);
   const authorizations = new InMemoryClubAuthorizations();
   for (const chatId of authorizedClubs) authorizations.byClub.set(toClubId(chatId), { by: toMemberId(ALICE.id), at: new Date(0) });
   const members = new InMemoryMemberDirectory();
@@ -39,6 +42,7 @@ export function botFixture({
       migrateClub: new MigrateClub({
         moveClub: async (from, to) => {
           await books.moveClub(from, to);
+          await readings.moveClub(from, to);
           await authorizations.moveClub(from, to);
         },
       }),
@@ -51,6 +55,8 @@ export function botFixture({
       listBooksAddedBy: new ListBooksAddedBy(books),
       removeBook: new RemoveBook(books),
       listShelfBooks: new ListShelfBooks(books, members),
+      setReadingStatus: new SetReadingStatus(books, readings, members, fixedClock()),
+      clearReadingStatus: new ClearReadingStatus(books, readings),
     },
     waitUntil: (task) => background.push(task),
   });
@@ -61,6 +67,7 @@ export function botFixture({
     calls,
     failingApiMethods,
     books,
+    readings,
     authorizations,
     members,
     extractor,

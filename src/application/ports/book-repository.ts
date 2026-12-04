@@ -45,6 +45,6 @@ export interface BookRepository {
 
   findByDetailsRequest(clubId: ClubId, requestId: number): Promise<Book | null>;
 
-  /** Deletes the Book. Returns false if it did not exist. */
+  /** Deletes the Book and its Readings (001 BR-005). Returns false if it did not exist. */
   remove(clubId: ClubId, bookId: BookId): Promise<boolean>;
 }

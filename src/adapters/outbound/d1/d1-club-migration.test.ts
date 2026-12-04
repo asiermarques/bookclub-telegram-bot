@@ -4,10 +4,19 @@ import { toClubId, toMemberId } from "../../../domain/club.ts";
 import { D1BookRepository } from "./d1-book-repository.ts";
 import { D1ClubAuthorizations } from "./d1-club-authorizations.ts";
 import { D1ClubMigration } from "./d1-club-migration.ts";
+import { D1ReadingRepository } from "./d1-reading-repository.ts";
 
 const books = new D1BookRepository(env.DB);
 const migration = new D1ClubMigration(env.DB);
 const authorizations = new D1ClubAuthorizations(env.DB);
+const readings = new D1ReadingRepository(env.DB);
+
+async function readingsOf(clubId: number): Promise<string[]> {
+  const { results } = await env.DB.prepare("SELECT user_id, book_id, status FROM readings WHERE chat_id = ? ORDER BY book_id, user_id")
+    .bind(clubId)
+    .all<{ user_id: number; book_id: string; status: string }>();
+  return results.map((row) => `${row.user_id}:${row.book_id}:${row.status}`);
+}
 
 async function authorizedBy(chatId: number): Promise<number | null> {
   return env.DB.prepare("SELECT authorized_by FROM club_authorizations WHERE chat_id = ?").bind(chatId).first<number>("authorized_by");
@@ -77,5 +86,24 @@ describe("D1ClubMigration.moveClub", () => {
     await migration.moveClub(toClubId(-25), toClubId(-26));
     expect(await urlsOf(-25)).toEqual([]);
     expect(await urlsOf(-26)).toEqual(["https://example.com/1"]);
+  });
+
+  it("moves the Club's Readings with its Books, idempotently (002)", async () => {
+    await add(-33, "b1", "https://example.com/1");
+    await readings.setStatus(toClubId(-33), toMemberId(7), "b1", "reading", new Date(0));
+    await migration.moveClub(toClubId(-33), toClubId(-34));
+    await migration.moveClub(toClubId(-33), toClubId(-34));
+    expect(await readingsOf(-33)).toEqual([]);
+    expect(await readingsOf(-34)).toEqual(["7:b1:reading"]);
+  });
+
+  it("drops the Readings of a Book the new Club already had, leaving no orphans", async () => {
+    await add(-35, "b1", "https://example.com/1");
+    await add(-36, "b9", "https://example.com/1");
+    await readings.setStatus(toClubId(-35), toMemberId(7), "b1", "reading", new Date(0));
+    await readings.setStatus(toClubId(-36), toMemberId(8), "b9", "finished", new Date(0));
+    await migration.moveClub(toClubId(-35), toClubId(-36));
+    expect(await readingsOf(-35)).toEqual([]);
+    expect(await readingsOf(-36)).toEqual(["8:b9:finished"]);
   });
 });

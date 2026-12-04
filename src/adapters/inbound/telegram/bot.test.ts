@@ -932,3 +932,312 @@ describe("/book_shelf All | Mine toggle (005 US-004)", () => {
     expect(keyboardOf(callsOf(calls, "sendMessage")[0])).toEqual([]);
   });
 });
+
+describe("/book_reading (002 US-001)", () => {
+  type Keyboard = { text: string; callback_data: string }[][];
+  const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
+    ((call?.payload.reply_markup as { inline_keyboard?: Keyboard } | undefined)?.inline_keyboard ?? []);
+
+  /** Adds `count` Books to the Club, book 1 added first, titled "Book <n>". */
+  async function seed(fixture: ReturnType<typeof botFixture>, count: number, clubId = CLUB_A) {
+    for (let n = 1; n <= count; n++) {
+      const id = `b${clubId}-${n}`;
+      await fixture.books.addIfAbsent({ clubId: toClubId(clubId), id, canonicalUrl: `https://example.com/${clubId}/${n}`, addedBy: toMemberId(ALICE.id), addedAt: new Date(n * 1000) });
+      await fixture.books.saveMetadata(toClubId(clubId), id, { title: `Book ${n}`, author: n === 1 ? "Ann <Lee>" : null, coverUrl: null, isbn: null }, "extracted");
+    }
+  }
+
+  const readingsOf = (fixture: ReturnType<typeof botFixture>) =>
+    fixture.readings.readings.map(({ clubId, memberId, bookId, status }) => ({ clubId, memberId, bookId, status }));
+
+  it("offers the Club's Books, newest first, as buttons that set 'reading'", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 2);
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_reading" }));
+
+    const [prompt] = callsOf(fixture.calls, "sendMessage");
+    expect(String(prompt?.payload.text)).toContain("Which book are you reading?");
+    expect(keyboardOf(prompt).flat()).toEqual([
+      { text: "Book 2", callback_data: `rd:r:b${CLUB_A}-2` },
+      { text: "Book 1 — Ann <Lee>", callback_data: `rd:r:b${CLUB_A}-1` },
+    ]);
+  });
+
+  it("shows a Book without a title by its link label", async () => {
+    const fixture = botFixture();
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://example.com/books/42" }));
+    await fixture.settle();
+    fixture.calls.length = 0;
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_reading" }));
+    expect(keyboardOf(callsOf(fixture.calls, "sendMessage")[0]).flat()[0]?.text).toBe("example.com/books/42");
+  });
+
+  it("sets 'reading' for the Member who taps and confirms in the group, keeping the keyboard", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 2);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rd:r:b${CLUB_A}-1` }));
+
+    expect(readingsOf(fixture)).toEqual([{ clubId: CLUB_A, memberId: BOB.id, bookId: `b${CLUB_A}-1`, status: "reading" }]);
+    const [confirmation] = callsOf(fixture.calls, "sendMessage");
+    expect(confirmation?.payload).toMatchObject({ chat_id: CLUB_A, parse_mode: "HTML" });
+    expect(String(confirmation?.payload.text)).toBe("📖 Bob is reading <b>Book 1 — Ann &lt;Lee&gt;</b>.");
+    expect(callsOf(fixture.calls, "answerCallbackQuery")).toHaveLength(1);
+    expect(callsOf(fixture.calls, "editMessageText")).toEqual([]);
+    expect(callsOf(fixture.calls, "editMessageReplyMarkup")).toEqual([]);
+  });
+
+  it("sets the status for each Member who taps the same keyboard", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 2);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rd:r:b${CLUB_A}-2` }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rd:r:b${CLUB_A}-2` }));
+
+    expect(readingsOf(fixture)).toEqual([
+      { clubId: CLUB_A, memberId: ALICE.id, bookId: `b${CLUB_A}-2`, status: "reading" },
+      { clubId: CLUB_A, memberId: BOB.id, bookId: `b${CLUB_A}-2`, status: "reading" },
+    ]);
+  });
+
+  it("escapes the Member's name in the confirmation", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 1);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: { ...BOB, first_name: "<b>Bob</b>", last_name: "&" }, data: `rd:r:b${CLUB_A}-1` }));
+    expect(lastText(fixture.calls)).toContain("&lt;b&gt;Bob&lt;/b&gt; &amp; is reading");
+  });
+
+  it("keeps a single Reading when the same tap is delivered twice", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 1);
+    const tap = callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rd:r:b${CLUB_A}-1` });
+    await fixture.bot.handleUpdate(tap);
+    await fixture.bot.handleUpdate(tap);
+    expect(readingsOf(fixture)).toHaveLength(1);
+  });
+
+  it("pages the keyboard for any Member, editing only its buttons", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 12);
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_reading" }));
+    const firstPage = keyboardOf(callsOf(fixture.calls, "sendMessage")[0]);
+    const bookButtons = (keyboard: Keyboard) => keyboard.flat().filter((button) => button.callback_data.startsWith("rd:"));
+    expect(bookButtons(firstPage)).toHaveLength(10);
+    const next = firstPage.flat().find((button) => button.text.includes("Next"));
+    expect(next?.callback_data).toBe("rdp:r:1");
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdp:r:1" }));
+    const secondPage = keyboardOf(callsOf(fixture.calls, "editMessageReplyMarkup")[0]);
+    expect(bookButtons(secondPage).map((button) => button.text)).toEqual(["Book 2", "Book 1 — Ann <Lee>"]);
+    expect(secondPage.flat().find((button) => button.text.includes("Previous"))?.callback_data).toBe("rdp:r:0");
+    expect(callsOf(fixture.calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("says the Club has no Books when they were all removed before a page is turned", async () => {
+    const fixture = botFixture();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdp:r:1" }));
+    expect(String(callsOf(fixture.calls, "editMessageText")[0]?.payload.text)).toContain("/book_add");
+    expect(callsOf(fixture.calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("suggests /book_add when the Club has no Books", async () => {
+    const fixture = botFixture();
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_reading" }));
+    expect(lastText(fixture.calls)).toContain("/book_add");
+    expect(keyboardOf(callsOf(fixture.calls, "sendMessage")[0])).toEqual([]);
+  });
+
+  it("creates nothing and says the Book no longer exists when it was removed", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 1);
+    await fixture.books.remove(toClubId(CLUB_A), `b${CLUB_A}-1`);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rd:r:b${CLUB_A}-1` }));
+
+    expect(readingsOf(fixture)).toEqual([]);
+    expect(fixture.calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+    expect(fixture.calls[0]?.payload.text).toContain("no longer exists");
+  });
+
+  it("never sets a status on a Book of another Club, whatever the button says", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 1, CLUB_B);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rd:r:b${CLUB_B}-1` }));
+    expect(readingsOf(fixture)).toEqual([]);
+    expect(fixture.calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+    expect(fixture.calls[0]?.payload.text).toContain("no longer exists");
+  });
+
+  it("removes a Book's Readings when the Book is removed", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 2);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rd:r:b${CLUB_A}-1` }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rd:r:b${CLUB_A}-2` }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rm:b${CLUB_A}-1` }));
+    expect(readingsOf(fixture).map((reading) => reading.bookId)).toEqual([`b${CLUB_A}-2`]);
+  });
+
+  it("keeps the Club's Readings across a supergroup migration", async () => {
+    const fixture = botFixture();
+    await seed(fixture, 1);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rd:r:b${CLUB_A}-1` }));
+    await fixture.bot.handleUpdate({
+      update_id: 79,
+      message: { message_id: 9, date: 0, chat: { id: CLUB_A, type: "group", title: "Club" }, from: ALICE, migrate_to_chat_id: -100778 },
+    } as Update);
+    expect(readingsOf(fixture)).toEqual([{ clubId: -100778, memberId: BOB.id, bookId: `b${CLUB_A}-1`, status: "reading" }]);
+  });
+});
+
+describe("/book_want, /book_done, /book_abandon (002 US-002)", () => {
+  type Keyboard = { text: string; callback_data: string }[][];
+  const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
+    ((call?.payload.reply_markup as { inline_keyboard?: Keyboard } | undefined)?.inline_keyboard ?? []);
+
+  async function clubWithBooks(count = 1) {
+    const fixture = botFixture();
+    for (let n = 1; n <= count; n++) {
+      await fixture.books.addIfAbsent({ clubId: toClubId(CLUB_A), id: `b${n}`, canonicalUrl: `https://example.com/${n}`, addedBy: toMemberId(ALICE.id), addedAt: new Date(n * 1000) });
+      await fixture.books.saveMetadata(toClubId(CLUB_A), `b${n}`, { title: `Book ${n}`, author: null, coverUrl: null, isbn: null }, "extracted");
+    }
+    return fixture;
+  }
+
+  /** Runs `command` as `from` and taps Book `bookId` on the keyboard it shows. */
+  async function pick(fixture: ReturnType<typeof botFixture>, command: string, bookId = "b1", from = BOB) {
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from, text: command }));
+    const button = keyboardOf(callsOf(fixture.calls, "sendMessage").at(-1)).flat().find((b) => b.callback_data.endsWith(`:${bookId}`));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from, data: button!.callback_data }));
+  }
+
+  const statuses = (fixture: ReturnType<typeof botFixture>) => fixture.readings.readings.map((r) => `${r.memberId}:${r.bookId}:${r.status}`);
+
+  it.each([
+    ["/book_want", "Which book do you want to read?", "want_to_read", "🔖 Bob wants to read <b>Book 1</b>."],
+    ["/book_done", "Which book did you finish?", "finished", "✅ Bob finished <b>Book 1</b>."],
+    ["/book_abandon", "Which book did you abandon?", "abandoned", "💤 Bob abandoned <b>Book 1</b>."],
+  ])("%s asks for a Book and sets the status of the Member who taps it, with a confirmation", async (command, prompt, status, confirmation) => {
+    const fixture = await clubWithBooks();
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: command }));
+    expect(lastText(fixture.calls)).toBe(prompt);
+
+    await pick(fixture, command);
+    expect(statuses(fixture)).toEqual([`${BOB.id}:b1:${status}`]);
+    expect(lastText(fixture.calls)).toBe(confirmation);
+  });
+
+  it("replaces 'reading' with 'finished', keeping a single Reading", async () => {
+    const fixture = await clubWithBooks();
+    await pick(fixture, "/book_reading");
+    await pick(fixture, "/book_done");
+    expect(statuses(fixture)).toEqual([`${BOB.id}:b1:finished`]);
+  });
+
+  it("replaces 'finished' with 'abandoned'", async () => {
+    const fixture = await clubWithBooks();
+    await pick(fixture, "/book_done");
+    await pick(fixture, "/book_abandon");
+    expect(statuses(fixture)).toEqual([`${BOB.id}:b1:abandoned`]);
+  });
+
+  it.each(["/book_want", "/book_done", "/book_abandon"])("%s suggests /book_add when the Club has no Books", async (command) => {
+    const fixture = botFixture();
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: command }));
+    expect(lastText(fixture.calls)).toContain("/book_add");
+    expect(keyboardOf(callsOf(fixture.calls, "sendMessage")[0])).toEqual([]);
+  });
+
+  it("keeps setting 'finished' on every page of a /book_done keyboard", async () => {
+    const fixture = await clubWithBooks(12);
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_done" }));
+    const next = keyboardOf(callsOf(fixture.calls, "sendMessage")[0]).flat().find((button) => button.text.includes("Next"));
+    expect(next?.callback_data).toBe("rdp:f:1");
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: next!.callback_data }));
+    const secondPage = keyboardOf(callsOf(fixture.calls, "editMessageReplyMarkup")[0]).flat();
+    expect(secondPage.map((button) => button.callback_data)).toEqual(["rd:f:b2", "rd:f:b1", "rdp:f:0"]);
+  });
+});
+
+describe("Clear my status (002 US-003)", () => {
+  type Keyboard = { text: string; callback_data: string }[][];
+  const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
+    ((call?.payload.reply_markup as { inline_keyboard?: Keyboard } | undefined)?.inline_keyboard ?? []);
+
+  async function clubWithBook() {
+    const fixture = botFixture();
+    await fixture.books.addIfAbsent({ clubId: toClubId(CLUB_A), id: "b1", canonicalUrl: "https://example.com/1", addedBy: toMemberId(ALICE.id), addedAt: new Date(0) });
+    await fixture.books.saveMetadata(toClubId(CLUB_A), "b1", { title: "Book <1>", author: null, coverUrl: null, isbn: null }, "extracted");
+    return fixture;
+  }
+
+  const statuses = (fixture: ReturnType<typeof botFixture>) => fixture.readings.readings.map((r) => `${r.memberId}:${r.bookId}:${r.status}`);
+
+  it("puts a 'Clear my status' button on every status confirmation", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rd:w:b1" }));
+    expect(keyboardOf(callsOf(fixture.calls, "sendMessage")[0])).toEqual([[{ text: "Clear my status", callback_data: "rdc:b1" }]]);
+  });
+
+  it("clears the tapper's Reading and confirms in the group, naming the Book", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rd:r:b1" }));
+    fixture.calls.length = 0;
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdc:b1" }));
+
+    expect(statuses(fixture)).toEqual([]);
+    const [confirmation] = callsOf(fixture.calls, "sendMessage");
+    expect(confirmation?.payload).toMatchObject({ chat_id: CLUB_A, parse_mode: "HTML" });
+    expect(confirmation?.payload.text).toBe("↩️ Bob cleared their status on <b>Book &lt;1&gt;</b>.");
+    expect(confirmation?.payload.reply_markup).toBeUndefined();
+    expect(callsOf(fixture.calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("clears only the Reading of the Member who taps, whoever's confirmation it is", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rd:r:b1" }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rd:f:b1" }));
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdc:b1" }));
+
+    expect(statuses(fixture)).toEqual([`${ALICE.id}:b1:reading`]);
+  });
+
+  it("only tells a Member without a Reading on the Book that they had none", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rd:r:b1" }));
+    fixture.calls.length = 0;
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdc:b1" }));
+
+    expect(statuses(fixture)).toEqual([`${ALICE.id}:b1:reading`]);
+    expect(fixture.calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+    expect(fixture.calls[0]?.payload.text).toBe("You have no status on Book <1>.");
+  });
+
+  it("says the Book no longer exists when it was removed", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rd:r:b1" }));
+    await fixture.books.remove(toClubId(CLUB_A), "b1");
+    fixture.calls.length = 0;
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdc:b1" }));
+
+    expect(fixture.calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+    expect(fixture.calls[0]?.payload.text).toContain("no longer exists");
+  });
+
+  it("handles the same clear tap delivered twice without failing", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rd:r:b1" }));
+    const tap = callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdc:b1" });
+    await fixture.bot.handleUpdate(tap);
+    await fixture.bot.handleUpdate(tap);
+    expect(statuses(fixture)).toEqual([]);
+  });
+
+  it("never clears a Reading in another Club, whatever the button says", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rd:r:b1" }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_B, from: BOB, data: "rdc:b1" }));
+    expect(statuses(fixture)).toEqual([`${BOB.id}:b1:reading`]);
+  });
+});

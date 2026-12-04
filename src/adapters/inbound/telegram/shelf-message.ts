@@ -2,7 +2,7 @@ import { InlineKeyboard } from "grammy";
 import type { ShelfPage } from "../../../application/list-shelf-books.ts";
 import { SHELF_PAGE_SIZE } from "../../../application/list-shelf-books.ts";
 import { bookLinkLabel } from "../../../domain/book.ts";
-import { ALL_BOOKS, EMPTY_SHELF, MY_BOOKS, NEXT_PAGE, nothingAddedBy, PREVIOUS_PAGE, shelfHeading, shelfMessage, shownList } from "./copy.ts";
+import { ALL_BOOKS, NO_BOOKS_IN_CLUB, MY_BOOKS, NEXT_PAGE, nothingAddedBy, PREVIOUS_PAGE, shelfHeading, shelfMessage, shownList } from "./copy.ts";
 
 /**
  * callback_data (≤ 64 bytes) carries only ids and pages; the Club always comes from the chat (ADR 0004).
@@ -52,6 +52,6 @@ function shelfKeyboard(view: ShelfView): InlineKeyboard {
  */
 export function shelfReply(view: ShelfView): { text: string; keyboard: InlineKeyboard | undefined } {
   if (view.shelf.total > 0) return { text: shelfText(view), keyboard: shelfKeyboard(view) };
-  if (view.shelf.addedBy === null) return { text: EMPTY_SHELF, keyboard: undefined };
+  if (view.shelf.addedBy === null) return { text: NO_BOOKS_IN_CLUB, keyboard: undefined };
   return { text: nothingAddedBy(view.adderName), keyboard: shelfKeyboard(view) };
 }

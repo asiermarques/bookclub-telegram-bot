@@ -244,7 +244,10 @@ failing (see [Troubleshooting](#troubleshooting)).
    you, to reply with `Title — Author`.
 4. Send `/book_remove` and tap the Book. It is removed.
 5. Mention the bot (`@<bot_username> add <link>`), and check that it behaves like `/book_add`.
-6. Send the bot a private message. It answers that it only works in groups.
+6. Send the bot a private message. It answers that it is private and only works in groups
+   authorized by its operators.
+7. From an account that isn't a Bot operator, add the bot to another test group. It posts a
+   short "private bot" notice and leaves.
 
 **Logs** stream live with:
 
@@ -311,8 +314,14 @@ migration, a secret and an update type:
 2. `npm run db:migrate:remote`, then `npm run deploy`.
 3. Re-run `npm run bot:setup` so Telegram starts sending `my_chat_member`.
 4. In every group that should stay a club, a Bot operator removes the bot and adds it again.
-   The club's books are kept. Do this **before** a release that refuses unauthorized groups
-   (004 slice 2), or the bot will leave those groups.
+   The club's books are kept.
+
+> [!WARNING]
+> The release that refuses unauthorized groups (004 slice 2) makes the bot leave every group
+> that isn't authorized the next time anyone there uses it. Deploy it only after steps 1–4 above
+> are done, with a Bot operator configured, in a separate, earlier release. If `BOT_OPERATORS`
+> is missing or malformed, the bot leaves every group. A group it left keeps its books: a Bot
+> operator adding the bot back makes it a club again.
 
 Rolling back: `npx wrangler deployments list` shows recent versions, and
 `npx wrangler rollback` returns to the previous one. Rollbacks don't undo D1 migrations.
@@ -342,6 +351,7 @@ Rolling back: `npx wrangler deployments list` shows recent versions, and
 | Bot doesn't edit its "fetching details" message | The book page blocked the request or took too long | Expected: the bot asks the adder for `Title — Author` instead |
 | Bot never answers in a group | Webhook not set, or set for a different bot | `getWebhookInfo` with the right token; re-run `bot:setup` |
 | No `club_authorizations` row after adding the bot | `BOT_OPERATORS` missing or malformed, the adder isn't in it, or `allowed_updates` lacks `my_chat_member` | Check the secret (numeric ids, comma-separated); re-run `bot:setup`; remove and re-add the bot |
+| Bot says it's private and leaves my group | The group isn't authorized: the bot was added by someone who isn't a Bot operator, or was in the group before Club access existed and nobody re-added it | A Bot operator adds the bot to the group (its books are kept); check `BOT_OPERATORS` contains their numeric id |
 
 ## Tearing down
 

@@ -21,8 +21,11 @@ Telegram ──POST update──▶ Worker fetch (src/worker.ts)
                            │ 2. build adapters + use cases (composition root)
                            ▼
                    Telegram inbound adapter (grammY)
-                           │ parse /book_* command or callback query
                            │ derive ClubId from ctx.chat.id
+                           │ migration / my_chat_member service updates → their use cases
+                           │ gate: CheckClubAuthorization (one D1 lookup by chat_id);
+                           │   not authorized → notice + leaveChat, stop
+                           │ parse /book_* command, mention, reply or callback query
                            ▼
                    Application use case ──▶ ports ──▶ D1 adapter
                            │                    └──▶ metadata adapter (HTTP, via ctx.waitUntil)
@@ -68,7 +71,8 @@ Implemented (feature 001): `AddBook`, `FetchBookMetadata` (automatic extraction,
 `ctx.waitUntil`), `RequestBookDetails` + `CompleteBookMetadata` (manual "Title — Author"
 fallback), `ListBooksAddedBy` + `RemoveBook`, `MigrateClub` (supergroup upgrade).
 Feature 004: `AuthorizeClub` (the bot was added: authorized only if the adder is a Bot operator,
-from the `BotOperators` domain value) and `RevokeClubAuthorization` (the bot left or was removed).
+from the `BotOperators` domain value), `RevokeClubAuthorization` (the bot left or was removed)
+and `CheckClubAuthorization` (the gate in front of every group interaction).
 
 Planned: `SetReadingStatus`, `GetShelf`, `RecommendBook`, `SetClubBook`, `GetClubBook`.
 
@@ -79,7 +83,7 @@ Planned: `SetReadingStatus`, `GetShelf`, `RecommendBook`, `SetClubBook`, `GetClu
 | `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books | D1 (`D1BookRepository`) |
 | `MemberDirectory` | Member display names | D1 (`D1MemberDirectory`) |
 | `ClubMigration` | Move all club-owned rows to a new `chat_id`, idempotently | D1 (`D1ClubMigration`) |
-| `ClubAuthorizations` | Grant (idempotent) and revoke a group's authorization as a Club | D1 (`D1ClubAuthorizations`) |
+| `ClubAuthorizations` | Grant (idempotent), revoke and check a group's authorization as a Club | D1 (`D1ClubAuthorizations`) |
 | `BookMetadataExtractor` | URL → title, author, cover, ISBN (raw; normalized in the domain) | HTTP (`LinkMetadataExtractor`, guarded fetch + `HTMLRewriter`) |
 | `Clock`, `IdGenerator` | Current time; Book ids (`crypto.randomUUID`) | Composition root |
 | `ReadingRepository` | Reading status per member and book (planned) | D1 |
@@ -103,7 +107,8 @@ books           (chat_id, id, canonical_url, isbn NULL, title NULL, author NULL,
                  UNIQUE (chat_id, canonical_url))
                  -- plus partial UNIQUE (chat_id, isbn) and (chat_id, details_request_id) WHERE NOT NULL
                  -- isbn is always stored as ISBN-13 so ISBN-10 and ISBN-13 links dedupe together
-club_authorizations (chat_id PK, authorized_by, authorized_at)    -- groups a Bot operator added the bot to
+club_authorizations (chat_id PK, authorized_by, authorized_at)    -- groups a Bot operator added the bot to;
+                                                                  -- read by the gate on every group interaction
 readings        (chat_id, user_id, book_id, status, updated_at,
                  PRIMARY KEY (chat_id, user_id, book_id))
 recommendations (chat_id, id, book_id, from_user_id, created_at, PRIMARY KEY (chat_id, id))
@@ -128,6 +133,14 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
   already in the group is neither. `allowed_updates` is `message`, `callback_query`, `my_chat_member`.
 - Supergroup upgrades are handled from either side (`migrate_to_chat_id` in the old group,
   `migrate_from_chat_id` in the new one); `MigrateClub` is idempotent, so the second is a no-op.
+- **Club access gate (004):** the migration and `my_chat_member` handlers are registered first.
+  After them, one middleware on `message:text` and `callback_query` in groups runs
+  `CheckClubAuthorization` before any `/book_*` command, mention, reply or button handler. When
+  the group isn't authorized, it answers the callback query (if any), posts `PRIVATE_BOT_NOTICE`
+  and calls `leaveChat`. A non-operator addition (`AuthorizeClub` → `not_operator`) is refused the
+  same way. These refusal calls are best effort: failures are logged with `console.warn` and
+  never fail the update, so Telegram doesn't retry it. Service messages without a handler (for
+  example `new_chat_members`) skip the gate, so they can't race a Bot operator's addition.
 
 ## Testing
 
@@ -149,8 +162,9 @@ There is no end-to-end suite against real Telegram.
   validated against the current club.
 - **Club access (004):** a group is authorized only by a Bot operator adding the bot
   (`my_chat_member.from`, matched by user id). Bot operators come from the `BOT_OPERATORS`
-  setting; a missing or malformed value means nobody (fail closed). Refusing unauthorized groups
-  is not enforced yet (004 slice 2).
+  setting; a missing or malformed value means nobody (fail closed). Every group interaction
+  passes the authorization gate before any use case runs, so a group that isn't authorized
+  stores no data: it gets the notice and the bot leaves. The notice never names the Bot operators.
 - **Outbound fetch (SSRF and abuse):** `https` only; reject IP literals, `localhost`,
   single-label and `.local`/`.localhost`/`.internal`/`.home.arpa` hosts, credentials and
   non-standard ports; ~5 s timeout; at most 3 redirects, each revalidated; ~1 MB read cap;

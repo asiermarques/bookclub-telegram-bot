@@ -87,6 +87,10 @@ export class InMemoryClubAuthorizations implements ClubAuthorizations, ClubMigra
     this.byClub.delete(clubId);
   }
 
+  async isAuthorized(clubId: ClubId): Promise<boolean> {
+    return this.byClub.has(clubId);
+  }
+
   async moveClub(from: ClubId, to: ClubId): Promise<void> {
     const authorization = this.byClub.get(from);
     if (authorization === undefined) return;

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALICE, BOB, messageUpdate } from "../support/telegram.ts";
-import { booksOf, sendUpdate } from "./send-update.ts";
+import { authorizeClub, booksOf, sendUpdate } from "./send-update.ts";
 import { stubTelegramApi } from "./telegram-api.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -8,6 +8,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("/book_add through the Worker (US-002)", () => {
   it("stores a Club-scoped Book attributed to the Member and confirms with its link label", async () => {
     const telegram = stubTelegramApi();
+    await authorizeClub(-201);
     await sendUpdate(messageUpdate({ chatId: -201, from: ALICE, text: "/book_add https://example.com/books/123" }));
 
     const books = await booksOf(-201);
@@ -19,6 +20,7 @@ describe("/book_add through the Worker (US-002)", () => {
 
   it("does not duplicate a link added again with tracking parameters", async () => {
     const telegram = stubTelegramApi();
+    await authorizeClub(-202);
     await sendUpdate(messageUpdate({ chatId: -202, from: ALICE, text: "/book_add https://example.com/books/123" }));
     await sendUpdate(messageUpdate({ chatId: -202, from: BOB, text: "/book_add https://example.com/books/123?utm_source=tg" }));
 
@@ -29,6 +31,8 @@ describe("/book_add through the Worker (US-002)", () => {
 
   it("gives each Club its own Book for the same link", async () => {
     stubTelegramApi();
+    await authorizeClub(-203);
+    await authorizeClub(-204);
     await sendUpdate(messageUpdate({ chatId: -203, from: ALICE, text: "/book_add https://example.com/books/123" }));
     await sendUpdate(messageUpdate({ chatId: -204, from: ALICE, text: "/book_add https://example.com/books/123" }));
 
@@ -38,6 +42,7 @@ describe("/book_add through the Worker (US-002)", () => {
 
   it("stores exactly one Book when Telegram delivers the same update twice", async () => {
     stubTelegramApi();
+    await authorizeClub(-205);
     const update = messageUpdate({ chatId: -205, from: ALICE, text: "/book_add https://example.com/books/9" });
     await sendUpdate(update);
     await sendUpdate(update);

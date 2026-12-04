@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Update } from "grammy/types";
 import { ALICE, BOB, messageUpdate } from "../support/telegram.ts";
-import { booksOf, sendUpdate } from "./send-update.ts";
+import { authorizeClub, booksOf, sendUpdate } from "./send-update.ts";
 import { stubTelegramApi } from "./telegram-api.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -22,6 +22,7 @@ function migrationUpdate(fromChatId: number, toChatId: number): Update {
 describe("supergroup migration through the Worker (US-003)", () => {
   it("moves the Club's Books to the new chat id, idempotently, and keeps duplicate detection", async () => {
     const telegram = stubTelegramApi();
+    await authorizeClub(-301);
     await sendUpdate(messageUpdate({ chatId: -301, from: ALICE, text: "/book_add https://example.com/books/1" }));
     await sendUpdate(messageUpdate({ chatId: -301, from: BOB, text: "/book_add https://example.com/books/2" }));
 

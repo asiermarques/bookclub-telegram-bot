@@ -6,12 +6,11 @@ export function escapeHtml(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-export const PRIVATE_CHAT_HELP = [
-  "Hi! I'm a book club bot and I only work inside groups.",
-  "",
-  "Add me to a group: open the group, tap its name → Add members, and search for me.",
-  "Then anyone in the group can add a book with /book_add followed by a link.",
-].join("\n");
+/** The reply to any private message (004 FR-007). Never names the Bot operators. */
+export const PRIVATE_CHAT_NOTICE = "Hi! I'm a private book club bot: I only work in groups authorized by my operators.";
+
+/** Posted before leaving a group that isn't an authorized Club (004 FR-002, FR-003). Never names the Bot operators. */
+export const PRIVATE_BOT_NOTICE = "Sorry, I'm a private book club bot and I only work in groups authorized by my operators, so I'm leaving this group. 👋";
 
 const b = (text: string) => `<b>${escapeHtml(text)}</b>`;
 

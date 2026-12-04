@@ -1,22 +1,28 @@
 import type { Update } from "grammy/types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { botFixture } from "../../../../test/support/bot-fixture.ts";
 import { toClubId, toMemberId } from "../../../domain/club.ts";
 import { ALICE, BOB, CLUB_A, CLUB_B, botMembershipUpdate, callbackQueryUpdate, callsOf, lastText, messageUpdate, privateMessageUpdate, TEST_BOT_INFO } from "../../../../test/support/telegram.ts";
 
-describe("private chats", () => {
-  it.each(["/book_add https://example.com/books/1", "/book_remove", "/start", "hello"])(
-    "answers %j with an English explanation of how to add the bot to a group",
-    async (text) => {
-      const { bot, calls, books } = botFixture();
-      await bot.handleUpdate(privateMessageUpdate(ALICE, text));
-      expect(calls).toHaveLength(1);
-      expect(calls[0]?.method).toBe("sendMessage");
-      expect(calls[0]?.payload.chat_id).toBe(ALICE.id);
-      expect(lastText(calls)).toContain("Add me to a group");
-      expect(books.books).toEqual([]);
-    },
-  );
+describe("private chats (004 US-004)", () => {
+  it.each([
+    ["a Bot operator", "/book_add https://example.com/books/1", ALICE],
+    ["a Bot operator", "/start", ALICE],
+    ["anyone else", "/book_remove", BOB],
+    ["anyone else", "hello", BOB],
+  ])("tells %s who sends %j that the bot is private, without reading Club data", async (_who, text, from) => {
+    const { bot, calls, books, authorizations } = botFixture();
+    const checks = vi.spyOn(authorizations, "isAuthorized");
+    await bot.handleUpdate(privateMessageUpdate(from, text));
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(calls[0]?.payload.chat_id).toBe(from.id);
+    expect(lastText(calls)).toContain("private");
+    expect(lastText(calls)).toContain("only work in groups authorized by my operators");
+    expect(lastText(calls)).not.toMatch(/add me|add members/i);
+    expect(checks).not.toHaveBeenCalled();
+    expect(books.books).toEqual([]);
+  });
 });
 
 describe("/book_add in a Club", () => {
@@ -78,7 +84,7 @@ describe("supergroup migration", () => {
 
 describe("supergroup migration seen from the new supergroup (004 US-002)", () => {
   it("moves the Club's Books and authorization on migrate_from_chat_id, without replying", async () => {
-    const { bot, calls, books, authorizations } = botFixture();
+    const { bot, calls, books, authorizations } = botFixture({ authorizedClubs: [] });
     await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member", chatType: "group" }));
     await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, chatType: "group", text: "/book_add https://example.com/books/1" }));
     calls.length = 0;
@@ -96,32 +102,32 @@ describe("supergroup migration seen from the new supergroup (004 US-002)", () =>
 
 describe("bot membership changes (004 US-001)", () => {
   it.each(["member", "administrator"] as const)("authorizes the Club when a Bot operator adds the bot as %s, silently", async (newStatus) => {
-    const { bot, calls, authorizations } = botFixture();
+    const { bot, calls, authorizations } = botFixture({ authorizedClubs: [] });
     await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus }));
     expect(authorizations.byClub.get(toClubId(CLUB_A))?.by).toBe(ALICE.id);
     expect(calls).toEqual([]);
   });
 
   it("authorizes a basic group as well as a supergroup", async () => {
-    const { bot, authorizations } = botFixture();
+    const { bot, authorizations } = botFixture({ authorizedClubs: [] });
     await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member", chatType: "group" }));
     expect(authorizations.byClub.has(toClubId(CLUB_A))).toBe(true);
   });
 
   it("does not authorize the Club when someone who isn't a Bot operator adds the bot", async () => {
-    const { bot, authorizations } = botFixture();
+    const { bot, authorizations } = botFixture({ authorizedClubs: [] });
     await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: BOB, oldStatus: "left", newStatus: "member" }));
     expect(authorizations.byClub.size).toBe(0);
   });
 
   it("does not authorize anything when no Bot operators are configured", async () => {
-    const { bot, authorizations } = botFixture({ operators: "" });
+    const { bot, authorizations } = botFixture({ operators: "", authorizedClubs: [] });
     await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member" }));
     expect(authorizations.byClub.size).toBe(0);
   });
 
   it("treats a promotion of the bot already in the group as no addition", async () => {
-    const { bot, authorizations } = botFixture();
+    const { bot, authorizations } = botFixture({ authorizedClubs: [] });
     await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member" }));
     await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: BOB, oldStatus: "member", newStatus: "administrator" }));
     await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_B, from: ALICE, oldStatus: "member", newStatus: "administrator" }));
@@ -130,7 +136,7 @@ describe("bot membership changes (004 US-001)", () => {
   });
 
   it.each(["left", "kicked"] as const)("revokes the authorization when the bot's status becomes %s, keeping the Books", async (newStatus) => {
-    const { bot, authorizations, books } = botFixture();
+    const { bot, authorizations, books } = botFixture({ authorizedClubs: [] });
     await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member" }));
     await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_add https://example.com/books/1" }));
 
@@ -141,7 +147,7 @@ describe("bot membership changes (004 US-001)", () => {
   });
 
   it("ignores membership changes in private chats (a user blocking the bot)", async () => {
-    const { bot, calls, authorizations } = botFixture();
+    const { bot, calls, authorizations } = botFixture({ authorizedClubs: [] });
     await bot.handleUpdate({
       update_id: 79,
       my_chat_member: {
@@ -466,5 +472,116 @@ describe("mention aliases (US-007)", () => {
     await bot.handleUpdate(mention("@someone_else add https://example.com/books/1"));
     expect(books.books).toEqual([]);
     expect(calls).toEqual([]);
+  });
+});
+
+describe("refusing groups a Bot operator didn't add the bot to (004 US-003)", () => {
+  const notice = (calls: { method: string; payload: Record<string, unknown> }[]) =>
+    String(callsOf(calls, "sendMessage")[0]?.payload.text ?? "");
+
+  it("posts the private-bot notice and leaves when someone who isn't a Bot operator adds the bot", async () => {
+    const { bot, calls, authorizations, books, members } = botFixture({ authorizedClubs: [] });
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: BOB, oldStatus: "left", newStatus: "member" }));
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "leaveChat"]);
+    expect(calls[0]?.payload.chat_id).toBe(CLUB_A);
+    expect(notice(calls)).toContain("private");
+    expect(notice(calls)).not.toContain(ALICE.first_name);
+    expect(calls[1]?.payload.chat_id).toBe(CLUB_A);
+    expect(authorizations.byClub.size).toBe(0);
+    expect(books.books).toEqual([]);
+    expect(members.members.size).toBe(0);
+  });
+
+  it("refuses a non-operator re-adding the bot to a Club it was removed from", async () => {
+    const { bot, calls, authorizations } = botFixture({ authorizedClubs: [] });
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: ALICE, oldStatus: "left", newStatus: "member" }));
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: BOB, oldStatus: "member", newStatus: "kicked" }));
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_A, from: BOB, oldStatus: "kicked", newStatus: "member" }));
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "leaveChat"]);
+    expect(authorizations.byClub.size).toBe(0);
+  });
+
+  const mentionOf = (text: string) =>
+    messageUpdate({ chatId: CLUB_A, from: BOB, text, entities: [{ type: "mention", offset: 0, length: "@book_club_test_bot".length }] });
+
+  it.each([
+    ["a command", messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_add https://example.com/book" })],
+    ["/book_remove", messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_remove" })],
+    ["a command for no feature", messageUpdate({ chatId: CLUB_A, from: BOB, text: "/start" })],
+    ["a mention", mentionOf("@book_club_test_bot add https://example.com/book")],
+    ["a reply to the bot", messageUpdate({ chatId: CLUB_A, from: BOB, text: "Dune — Frank Herbert", replyTo: { message_id: 1, from: TEST_BOT_INFO } })],
+  ])("answers %s from a group that isn't authorized with the notice and leaves, without running it", async (_kind, update) => {
+    const { bot, calls, books, members, settle } = botFixture({ authorizedClubs: [CLUB_B] });
+    await bot.handleUpdate(update);
+    await settle();
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "leaveChat"]);
+    expect(notice(calls)).toContain("private");
+    expect(books.books).toEqual([]);
+    expect(members.members.size).toBe(0);
+  });
+
+  it("answers a button tap from a group that isn't authorized, runs nothing and leaves, keeping the group's data", async () => {
+    const { bot, calls, books } = botFixture({ authorizedClubs: [] });
+    await books.addIfAbsent({ clubId: toClubId(CLUB_A), id: "old", canonicalUrl: "https://example.com/old", addedBy: toMemberId(BOB.id), addedAt: new Date(0) });
+
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rm:old" }));
+
+    expect(calls.map((call) => call.method)).toEqual(["answerCallbackQuery", "sendMessage", "leaveChat"]);
+    expect(books.books.map((book) => book.id)).toEqual(["old"]);
+  });
+
+  it("still leaves when it can't post the notice (EDGE-001)", async () => {
+    const { bot, calls, failingApiMethods } = botFixture({ authorizedClubs: [] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    failingApiMethods.add("sendMessage");
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_add https://example.com/book" }));
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "leaveChat"]);
+    expect(warn).toHaveBeenCalledWith("Refusing a group: posting the notice failed", expect.anything());
+    warn.mockRestore();
+  });
+
+  it.each(["leaveChat", "answerCallbackQuery"])("doesn't fail the update when %s fails", async (method) => {
+    const { bot, calls, failingApiMethods } = botFixture({ authorizedClubs: [] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    failingApiMethods.add(method);
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rm:x" }));
+    await bot.handleUpdate(botMembershipUpdate({ chatId: CLUB_B, from: BOB, oldStatus: "left", newStatus: "member" }));
+    expect(callsOf(calls, "leaveChat")).toHaveLength(2);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("lets supergroup migrations through, so a Club is never refused while it moves", async () => {
+    const { bot, calls, authorizations } = botFixture();
+    await bot.handleUpdate({
+      update_id: 80,
+      message: { message_id: 1, date: 0, chat: { id: -100888, type: "supergroup", title: "Club" }, from: ALICE, migrate_from_chat_id: CLUB_A },
+    } as Update);
+    await bot.handleUpdate({
+      update_id: 81,
+      message: { message_id: 9, date: 0, chat: { id: -999, type: "group", title: "Club" }, from: ALICE, migrate_to_chat_id: -100999 },
+    } as Update);
+
+    expect(calls).toEqual([]);
+    expect(authorizations.byClub.has(toClubId(-100888))).toBe(true);
+  });
+
+  it("ignores other service messages, like the bot joining, so it never races the authorization", async () => {
+    const { bot, calls } = botFixture({ authorizedClubs: [] });
+    await bot.handleUpdate({
+      update_id: 82,
+      message: { message_id: 2, date: 0, chat: { id: CLUB_A, type: "supergroup", title: "Club" }, from: ALICE, new_chat_members: [TEST_BOT_INFO] },
+    } as Update);
+    expect(calls).toEqual([]);
+  });
+
+  it("keeps working in an authorized Club", async () => {
+    const { bot, calls, books } = botFixture({ authorizedClubs: [CLUB_A] });
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_add https://example.com/book" }));
+    expect(books.books).toHaveLength(1);
+    expect(callsOf(calls, "leaveChat")).toEqual([]);
   });
 });

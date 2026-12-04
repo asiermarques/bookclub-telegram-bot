@@ -31,13 +31,20 @@ export interface ApiCall {
   payload: Record<string, unknown>;
 }
 
-/** Records every outgoing Bot API call and answers with plausible fake results. */
-export function recordApiCalls(bot: Bot): ApiCall[] {
+/**
+ * Records every outgoing Bot API call and answers with plausible fake results.
+ * Methods in `failing` are recorded and then answered with a Telegram error (403).
+ */
+export function recordApiCalls(bot: Bot, failing: ReadonlySet<string> = new Set()): ApiCall[] {
   const calls: ApiCall[] = [];
   let nextMessageId = 5000;
   bot.api.config.use(async (_prev, method, payload) => {
     const p = (payload ?? {}) as Record<string, unknown>;
     calls.push({ method, payload: p });
+    if (failing.has(method)) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return { ok: false, error_code: 403, description: "Forbidden: not enough rights" } as any;
+    }
     let result: unknown = true;
     if (method === "sendMessage") {
       result = {

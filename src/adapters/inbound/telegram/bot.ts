@@ -2,6 +2,7 @@ import { type Api, Bot, type Context } from "grammy";
 import type { BotFullInfo, ChatMember, User } from "grammy/types";
 import type { AddBook } from "../../../application/add-book.ts";
 import type { AuthorizeClub } from "../../../application/authorize-club.ts";
+import type { CheckClubAuthorization } from "../../../application/check-club-authorization.ts";
 import type { CompleteBookMetadata } from "../../../application/complete-book-metadata.ts";
 import type { FetchBookMetadata } from "../../../application/fetch-book-metadata.ts";
 import type { ListBooksAddedBy } from "../../../application/list-books-added-by.ts";
@@ -27,7 +28,8 @@ import {
   NOT_YOUR_LIST,
   NOTHING_TO_REMOVE,
   ONLY_ADDER_CAN_REMOVE,
-  PRIVATE_CHAT_HELP,
+  PRIVATE_BOT_NOTICE,
+  PRIVATE_CHAT_NOTICE,
   REMOVE_PROMPT,
 } from "./copy.ts";
 import { textAfterBotMention } from "./mention.ts";
@@ -38,6 +40,7 @@ export interface BotUseCases {
   migrateClub: MigrateClub;
   authorizeClub: AuthorizeClub;
   revokeClubAuthorization: RevokeClubAuthorization;
+  checkClubAuthorization: CheckClubAuthorization;
   fetchBookMetadata: FetchBookMetadata;
   requestBookDetails: RequestBookDetails;
   completeBookMetadata: CompleteBookMetadata;
@@ -90,6 +93,24 @@ function isInGroup(member: ChatMember): boolean {
     case "kicked":
       return false;
   }
+}
+
+/**
+ * Bot API calls made while refusing a group are best effort: a failure must neither stop the bot
+ * from leaving (004 EDGE-001) nor fail the webhook, which Telegram would then retry forever.
+ */
+async function bestEffort(what: string, call: () => Promise<unknown>): Promise<void> {
+  try {
+    await call();
+  } catch (error) {
+    console.warn(`Refusing a group: ${what} failed`, error);
+  }
+}
+
+/** Posts the private-bot notice and leaves a group that isn't an authorized Club (004 US-003). Its data is kept. */
+async function refuseGroup(ctx: Context): Promise<void> {
+  await bestEffort("posting the notice", () => ctx.reply(PRIVATE_BOT_NOTICE));
+  await bestEffort("leaving the group", () => ctx.leaveChat());
 }
 
 export function createBot(deps: BotDependencies): Bot {
@@ -157,8 +178,8 @@ export function createBot(deps: BotDependencies): Bot {
 
   const bot = new Bot(deps.token, { botInfo: deps.botInfo });
 
-  // Private chats expose no Club data (ADR 0004): every message gets the help text.
-  bot.chatType("private").on("message", (ctx) => ctx.reply(PRIVATE_CHAT_HELP));
+  // Private chats expose no Club data (ADR 0004): every message gets the private-bot notice (004 FR-007).
+  bot.chatType("private").on("message", (ctx) => ctx.reply(PRIVATE_CHAT_NOTICE));
 
   const clubs = bot.chatType(["group", "supergroup"]);
 
@@ -172,14 +193,27 @@ export function createBot(deps: BotDependencies): Bot {
   );
 
   // The bot's own membership (004): joining a group authorizes it only if a Bot operator added the
-  // bot; leaving or being removed revokes it. A promotion while already in the group is no addition.
+  // bot, otherwise the bot refuses the group; leaving or being removed revokes it. A promotion while
+  // already in the group is no addition.
   clubs.on("my_chat_member", async (ctx) => {
     const change = ctx.myChatMember;
     if (!isInGroup(change.new_chat_member)) {
       await useCases.revokeClubAuthorization.execute({ clubId: clubOf(ctx) });
     } else if (!isInGroup(change.old_chat_member)) {
-      await useCases.authorizeClub.execute({ clubId: clubOf(ctx), addedBy: toMemberId(change.from.id) });
+      const result = await useCases.authorizeClub.execute({ clubId: clubOf(ctx), addedBy: toMemberId(change.from.id) });
+      if (result.kind === "not_operator") await refuseGroup(ctx);
     }
+  });
+
+  // Gate (004 US-003): everything the bot acts on below (commands, mentions, replies, button taps)
+  // only runs in an authorized Club. The handlers above (migration, membership) run before it. Other
+  // service messages, such as members joining, have no handler: they skip the lookup and can't race a
+  // Bot operator's addition of the bot.
+  clubs.on(["message:text", "callback_query"], async (ctx, next) => {
+    const access = await useCases.checkClubAuthorization.execute({ clubId: clubOf(ctx) });
+    if (access.kind === "authorized") return next();
+    if (ctx.callbackQuery !== undefined) await bestEffort("answering the button", () => ctx.answerCallbackQuery());
+    await refuseGroup(ctx);
   });
 
   clubs.command("book_add", (ctx) => addBook(ctx, ctx.match));

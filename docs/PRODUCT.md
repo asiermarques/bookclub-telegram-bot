@@ -11,7 +11,7 @@ or a store.
 
 | Term | Definition |
 |---|---|
-| **Club** | A Telegram group (or supergroup) where the bot is present. Identified by its `chat_id`. All data belongs to exactly one club. |
+| **Club** | A Telegram group (or supergroup) that a Bot operator authorized by adding the bot. Identified by its `chat_id`. All data belongs to exactly one club. |
 | **Member** | A Telegram user who interacts with the bot inside a club. |
 | **Book** | A book added to a club, identified by a canonical link. Belongs to one club; the same title in two clubs is two Books. |
 | **Reading** | A member's relationship with a book in a club, carrying a reading status. |
@@ -68,8 +68,15 @@ or a store.
   from the Bot operators does not affect the groups they already authorized.
 - With no Bot operators configured, no group can be authorized.
 - The authorization follows the club when the group becomes a supergroup.
-- Not enforced yet (requirement 004, slice 2): groups that are not authorized will get a short
-  "private bot" notice and the bot will leave them. Until then the bot works in any group.
+- When someone who isn't a Bot operator adds the bot, it posts a short "private bot" notice and
+  leaves. The notice never names the Bot operators.
+- In a group that isn't authorized (for example, one the bot was in before access control
+  existed), any command, mention, reply to the bot or button tap gets the same notice, and the
+  bot leaves without running the action. A button tap is answered first so it doesn't keep
+  spinning. Other group activity (members joining, regular chat) is ignored.
+- If the bot can't post the notice, it still leaves.
+- Leaving keeps whatever data the group already had (see "Data retention" below). A Bot operator
+  adding the bot back makes it a club again, with its earlier books.
 
 ### Interaction model
 - Slash commands with a `book_` prefix are the primary interface and are registered with
@@ -79,7 +86,8 @@ or a store.
 - When a group is upgraded to a supergroup (new `chat_id`), the club keeps its data.
 - Bot copy is in English (decided for the MVP).
 - The bot runs with **privacy mode on**: it does not read regular group conversation.
-- In private chats the bot only explains how to add it to a group.
+- In private chats the bot only replies that it is private and works only in groups authorized
+  by its operators. It doesn't explain how to add it to a group.
 
 ## Non-goals
 
@@ -93,7 +101,9 @@ or a store.
 ## Open questions
 
 - **Bot UI language:** English for the MVP. Localizing per member (`language_code`) later is still open.
-- **Data retention** when the bot is removed from a group: delete the club's data or keep it?
+- **Data retention** when the bot is removed from a group, or leaves one that isn't authorized:
+  delete the club's data or keep it? For now it is kept, so a Bot operator re-adding the bot
+  gets the club's books back.
 - **Undo a recommendation:** who can undo one? (Book removal is decided: only the member who added it.)
 - **Duplicate books** with different links and no ISBN (e.g. Amazon vs. another store):
   accept as separate, or offer a merge?

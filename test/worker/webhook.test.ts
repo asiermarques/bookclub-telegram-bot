@@ -47,6 +47,6 @@ describe("authenticated updates", () => {
     await waitOnExecutionContext(ctx);
     expect(response.status).toBe(200);
     expect(telegram.map((call) => call.method)).toEqual(["sendMessage"]);
-    expect(String(telegram[0]?.payload.text)).toContain("Add me to a group");
+    expect(String(telegram[0]?.payload.text)).toContain("private book club bot");
   });
 });

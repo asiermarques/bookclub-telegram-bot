@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALICE, BOB, messageUpdate } from "../support/telegram.ts";
-import { booksOf, sendUpdate } from "./send-update.ts";
+import { authorizeClub, booksOf, sendUpdate } from "./send-update.ts";
 import { stubTelegramApi } from "./telegram-api.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -32,6 +32,7 @@ async function servePages(request: Request): Promise<Response> {
 describe("metadata extraction through the Worker (US-004)", () => {
   it("acknowledges immediately, then edits the reply with the extracted title and author", async () => {
     const telegram = stubTelegramApi(servePages);
+    await authorizeClub(-401);
     await sendUpdate(messageUpdate({ chatId: -401, from: ALICE, text: "/book_add https://books.example.com/dune" }));
 
     const [ack] = telegram.filter((call) => call.method === "sendMessage");
@@ -53,6 +54,7 @@ describe("metadata extraction through the Worker (US-004)", () => {
 
   it("keeps a single Book when another link resolves to an ISBN already in the Club", async () => {
     const telegram = stubTelegramApi(servePages);
+    await authorizeClub(-402);
     await sendUpdate(messageUpdate({ chatId: -402, from: ALICE, text: "/book_add https://books.example.com/dune" }));
     await sendUpdate(messageUpdate({ chatId: -402, from: BOB, text: "/book_add https://shop.example.com/dune-paperback" }));
 
@@ -63,6 +65,7 @@ describe("metadata extraction through the Worker (US-004)", () => {
 
   it("marks the metadata as failed when the page cannot be read", async () => {
     stubTelegramApi(servePages);
+    await authorizeClub(-403);
     await sendUpdate(messageUpdate({ chatId: -403, from: ALICE, text: "/book_add https://blocked.example.com/item" }));
 
     expect(await booksOf(-403)).toEqual([expect.objectContaining({ title: null, metadata_status: "failed" })]);

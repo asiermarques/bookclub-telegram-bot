@@ -2,6 +2,10 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import type { Update } from "grammy/types";
 import worker from "../../src/worker.ts";
+import { ALICE, botMembershipUpdate } from "../support/telegram.ts";
+
+/** The bot's user id in the Worker test env (BOT_INFO in vitest.config.ts). */
+export const BOT_ID = 123456;
 
 /** Delivers an update through the real Worker (auth, composition root, D1) and waits for background work. */
 export async function sendUpdate(update: Update): Promise<Response> {
@@ -14,6 +18,11 @@ export async function sendUpdate(update: Update): Promise<Response> {
   const response = await worker.fetch(request, env, ctx);
   await waitOnExecutionContext(ctx);
   return response;
+}
+
+/** Makes the group an authorized Club the way production does: ALICE, a Bot operator, adds the bot. */
+export async function authorizeClub(chatId: number): Promise<void> {
+  await sendUpdate(botMembershipUpdate({ chatId, from: ALICE, botId: BOT_ID, oldStatus: "left", newStatus: "member" }));
 }
 
 export interface BookRow {

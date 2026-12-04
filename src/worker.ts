@@ -8,6 +8,7 @@ import { D1MemberDirectory } from "./adapters/outbound/d1/d1-member-directory.ts
 import { LinkMetadataExtractor } from "./adapters/outbound/metadata/link-metadata-extractor.ts";
 import { AddBook } from "./application/add-book.ts";
 import { AuthorizeClub } from "./application/authorize-club.ts";
+import { CheckClubAuthorization } from "./application/check-club-authorization.ts";
 import { CompleteBookMetadata } from "./application/complete-book-metadata.ts";
 import { FetchBookMetadata } from "./application/fetch-book-metadata.ts";
 import { ListBooksAddedBy } from "./application/list-books-added-by.ts";
@@ -59,6 +60,7 @@ export default {
         migrateClub: new MigrateClub(new D1ClubMigration(env.DB)),
         authorizeClub: new AuthorizeClub(authorizations, BotOperators.parse(env.BOT_OPERATORS), systemClock),
         revokeClubAuthorization: new RevokeClubAuthorization(authorizations),
+        checkClubAuthorization: new CheckClubAuthorization(authorizations),
         fetchBookMetadata: new FetchBookMetadata(books, new LinkMetadataExtractor((input, init) => fetch(input, init))),
         requestBookDetails: new RequestBookDetails(books),
         completeBookMetadata: new CompleteBookMetadata(books),

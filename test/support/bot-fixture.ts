@@ -6,19 +6,27 @@ import { ListBooksAddedBy } from "../../src/application/list-books-added-by.ts";
 import { RemoveBook } from "../../src/application/remove-book.ts";
 import { MigrateClub } from "../../src/application/migrate-club.ts";
 import { AuthorizeClub } from "../../src/application/authorize-club.ts";
+import { CheckClubAuthorization } from "../../src/application/check-club-authorization.ts";
 import { RevokeClubAuthorization } from "../../src/application/revoke-club-authorization.ts";
 import { BotOperators } from "../../src/domain/bot-operators.ts";
+import { toClubId, toMemberId } from "../../src/domain/club.ts";
 import { createBot } from "../../src/adapters/inbound/telegram/bot.ts";
 import { FakeMetadataExtractor, fixedClock, InMemoryBookRepository, InMemoryClubAuthorizations, InMemoryMemberDirectory, sequentialIds } from "./in-memory.ts";
-import { ALICE, recordApiCalls, TEST_BOT_INFO } from "./telegram.ts";
+import { ALICE, CLUB_A, CLUB_B, recordApiCalls, TEST_BOT_INFO } from "./telegram.ts";
 
 /**
  * A bot wired to real use cases over in-memory ports, with Bot API calls recorded.
- * ALICE is the only Bot operator unless `operators` says otherwise.
+ * ALICE is the only Bot operator unless `operators` says otherwise, and she authorized
+ * CLUB_A and CLUB_B unless `authorizedClubs` says otherwise.
+ * Bot API methods added to `failingApiMethods` answer with a Telegram error.
  */
-export function botFixture({ operators = String(ALICE.id) }: { operators?: string } = {}) {
+export function botFixture({
+  operators = String(ALICE.id),
+  authorizedClubs = [CLUB_A, CLUB_B],
+}: { operators?: string; authorizedClubs?: number[] } = {}) {
   const books = new InMemoryBookRepository();
   const authorizations = new InMemoryClubAuthorizations();
+  for (const chatId of authorizedClubs) authorizations.byClub.set(toClubId(chatId), { by: toMemberId(ALICE.id), at: new Date(0) });
   const members = new InMemoryMemberDirectory();
   const extractor = new FakeMetadataExtractor();
   const background: Promise<unknown>[] = [];
@@ -35,6 +43,7 @@ export function botFixture({ operators = String(ALICE.id) }: { operators?: strin
       }),
       authorizeClub: new AuthorizeClub(authorizations, BotOperators.parse(operators), fixedClock()),
       revokeClubAuthorization: new RevokeClubAuthorization(authorizations),
+      checkClubAuthorization: new CheckClubAuthorization(authorizations),
       fetchBookMetadata: new FetchBookMetadata(books, extractor),
       requestBookDetails: new RequestBookDetails(books),
       completeBookMetadata: new CompleteBookMetadata(books),
@@ -43,10 +52,12 @@ export function botFixture({ operators = String(ALICE.id) }: { operators?: strin
     },
     waitUntil: (task) => background.push(task),
   });
-  const calls = recordApiCalls(bot);
+  const failingApiMethods = new Set<string>();
+  const calls = recordApiCalls(bot, failingApiMethods);
   return {
     bot,
     calls,
+    failingApiMethods,
     books,
     authorizations,
     members,

@@ -14,4 +14,8 @@ export class D1ClubAuthorizations implements ClubAuthorizations {
   async revoke(clubId: ClubId): Promise<void> {
     await this.db.prepare("DELETE FROM club_authorizations WHERE chat_id = ?").bind(clubId).run();
   }
+
+  async isAuthorized(clubId: ClubId): Promise<boolean> {
+    return (await this.db.prepare("SELECT 1 FROM club_authorizations WHERE chat_id = ?").bind(clubId).first()) !== null;
+  }
 }

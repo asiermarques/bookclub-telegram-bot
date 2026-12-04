@@ -31,4 +31,12 @@ describe("D1ClubAuthorizations", () => {
     expect(await rowOf(-52)).toBeNull();
     expect(await rowOf(-53)).not.toBeNull();
   });
+
+  it("answers whether a Club is authorized, for that Club only", async () => {
+    await authorizations.grant(toClubId(-54), toMemberId(7), new Date(0));
+    expect(await authorizations.isAuthorized(toClubId(-54))).toBe(true);
+    expect(await authorizations.isAuthorized(toClubId(-55))).toBe(false);
+    await authorizations.revoke(toClubId(-54));
+    expect(await authorizations.isAuthorized(toClubId(-54))).toBe(false);
+  });
 });

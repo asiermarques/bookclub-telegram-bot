@@ -6,4 +6,6 @@ export interface ClubAuthorizations {
   grant(clubId: ClubId, by: MemberId, at: Date): Promise<void>;
   /** Forgets the Club's authorization, if any. The Club's other data is untouched. */
   revoke(clubId: ClubId): Promise<void>;
+  /** Whether a Bot operator authorized the Club (a single lookup by its id). */
+  isAuthorized(clubId: ClubId): Promise<boolean>;
 }

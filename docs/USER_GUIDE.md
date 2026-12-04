@@ -59,7 +59,8 @@ commands.
 - Until the title is known, the book is shown by a label made from its link (domain + path).
 - **Duplicates:** if the same book is already in the club (same link or same ISBN), the bot
   points to the existing one instead of adding it again. Tracking parameters (`utm_*`, `ref`,
-  `fbclid`, …) and `#fragments` are ignored when comparing links.
+  `fbclid`, …) and `#fragments` are ignored when comparing links. Amazon product links are
+  compared by the product alone, so two different links to the same Amazon page count as one book.
 
 **When the bot can't read the details**, it says so and asks the member who added the book to
 reply with the title and author:

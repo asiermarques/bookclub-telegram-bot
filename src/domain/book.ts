@@ -24,10 +24,26 @@ function isTrackingParam(name: string): boolean {
   return key.startsWith("utm_") || TRACKING_PARAMS.has(key);
 }
 
+/** amazon.com, amazon.es, amazon.co.uk, amazon.com.mx…, with or without `www.`. */
+const AMAZON_HOST = /^(?:www\.)?amazon\.((?:com?\.)?[a-z]{2,3})$/;
+/** The 10-character ASIN (the ISBN-10 for printed books) in every product-page path shape. */
+const AMAZON_ASIN_PATH = /\/(?:dp|gp\/product|gp\/aw\/d|exec\/obidos\/ASIN|o\/ASIN)\/([A-Z0-9]{10})(?=[/?]|$)/i;
+
+/**
+ * Amazon product links carry the slug, `ref=` path segments, affiliate tags and session
+ * parameters; only the ASIN identifies the product. Returns null for other Amazon pages.
+ */
+function canonicalAmazonLink(url: URL): string | null {
+  const tld = AMAZON_HOST.exec(url.hostname)?.[1];
+  const asin = tld === undefined ? undefined : AMAZON_ASIN_PATH.exec(url.pathname)?.[1];
+  return asin === undefined ? null : `https://www.amazon.${tld}/dp/${asin.toUpperCase()}`;
+}
+
 /**
  * Validates a member-supplied link and returns its canonical form (ADR 0003): `https` only,
  * no credentials, lowercase host, default port, fragment and tracking parameters removed,
- * no trailing slash. Returns null when the input is not an acceptable Book link.
+ * no trailing slash; Amazon product links reduced to `/dp/<ASIN>`. Returns null when the input
+ * is not an acceptable Book link.
  */
 export function canonicalizeBookLink(input: string): string | null {
   let url: URL;
@@ -37,6 +53,9 @@ export function canonicalizeBookLink(input: string): string | null {
     return null;
   }
   if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hostname === "") return null;
+
+  const amazon = canonicalAmazonLink(url);
+  if (amazon !== null) return amazon;
 
   url.hash = "";
   for (const name of [...url.searchParams.keys()]) {

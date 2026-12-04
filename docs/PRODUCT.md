@@ -30,7 +30,9 @@ or a store.
   to reply with title and author.
 - Adding a link already present in the club (same canonical URL or same ISBN) does not
   create a duplicate; the bot points to the existing book. Tracking parameters (`utm_*`, `ref`,
-  `fbclid`, …) and fragments are ignored when comparing links.
+  `fbclid`, …) and fragments are ignored when comparing links; Amazon product links are
+  compared by their ASIN alone (`https://www.amazon.<tld>/dp/<ASIN>`), whatever slug, `ref`,
+  affiliate tag or session parameters they carry.
 - The bot acknowledges immediately ("Fetching details…") and edits that message once the title,
   author and cover are read (JSON-LD `schema.org/Book`, then OpenGraph). Until a book has a title
   it is shown by a label derived from its link (domain + path).

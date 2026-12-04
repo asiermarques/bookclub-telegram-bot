@@ -84,13 +84,19 @@ function parseJsonLdBlock(block: string): RawBookMetadata | null {
  * Book has been found: OpenGraph lives in `<head>`, so nothing further can improve the result.
  * Book pages can weigh ~1 MB (Goodreads) while all their data sits in the first few KB.
  */
-export async function extractFromHtml(page: Response | string): Promise<BookMetadata> {
+export interface HtmlBookMetadata extends BookMetadata {
+  /** The page's `<title>`, kept only to diagnose pages where no Book details were found. */
+  pageTitle: string | null;
+}
+
+export async function extractFromHtml(page: Response | string): Promise<HtmlBookMetadata> {
   const meta = new Map<string, string>();
   // Written by the rewriter's handlers as the page streams in.
-  const state: { jsonLdBlock: string; fromJsonLd: RawBookMetadata | null; headEnded: boolean } = {
+  const state: { jsonLdBlock: string; fromJsonLd: RawBookMetadata | null; headEnded: boolean; pageTitle: string } = {
     jsonLdBlock: "",
     fromJsonLd: null,
     headEnded: false,
+    pageTitle: "",
   };
 
   const transformed = new HTMLRewriter()
@@ -109,6 +115,9 @@ export async function extractFromHtml(page: Response | string): Promise<BookMeta
         const content = element.getAttribute("content");
         if (key && content && !meta.has(key)) meta.set(key, decodeEntities(content));
       },
+    })
+    .on("head > title", {
+      text: (chunk) => void (state.pageTitle += chunk.text),
     })
     .on("head", {
       element: (element) => element.onEndTag(() => void (state.headEnded = true)),
@@ -132,5 +141,6 @@ export async function extractFromHtml(page: Response | string): Promise<BookMeta
     author: fromJsonLd?.author ?? (ogAuthor && !isUrl(ogAuthor) ? ogAuthor : null),
     coverUrl: fromJsonLd?.coverUrl ?? meta.get("og:image:secure_url") ?? meta.get("og:image") ?? null,
     isbn: fromJsonLd?.isbn ?? meta.get("books:isbn") ?? meta.get("book:isbn") ?? null,
+    pageTitle: decodeEntities(state.pageTitle).trim() || null,
   };
 }

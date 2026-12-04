@@ -56,6 +56,7 @@ describe("extractFromHtml", () => {
       author: "Frank Herbert",
       coverUrl: "https://covers.example.com/og.jpg",
       isbn: null,
+      pageTitle: null,
     });
   });
 
@@ -76,6 +77,7 @@ describe("extractFromHtml", () => {
       author: "Patrick Rothfuss",
       coverUrl: "https://covers.example.com/notw.jpg",
       isbn: "9780756404741",
+      pageTitle: null,
     });
   });
 
@@ -141,6 +143,12 @@ describe("extractFromHtml", () => {
   });
 
   it("returns empty metadata for a page without book data", async () => {
-    expect(await extractFromHtml(page("<title>Hello</title>"))).toEqual({ title: null, author: null, coverUrl: null, isbn: null });
+    expect(await extractFromHtml(page("<title>Hello &amp; welcome</title>", "<svg><title>Icon</title></svg>"))).toEqual({
+      title: null,
+      author: null,
+      coverUrl: null,
+      isbn: null,
+      pageTitle: "Hello & welcome",
+    });
   });
 });

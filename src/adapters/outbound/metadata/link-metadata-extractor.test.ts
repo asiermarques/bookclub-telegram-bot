@@ -17,6 +17,20 @@ describe("LinkMetadataExtractor", () => {
     expect(await extractor.extract("https://example.com/dune")).toMatchObject({ title: "Dune" });
   });
 
+  it("logs the domain and page title when a page has no Book details", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const extractor = new LinkMetadataExtractor(
+      serve({
+        "https://shop.example.com/x": () =>
+          new Response("<html><head><title>Robot check</title></head></html>", { headers: { "content-type": "text/html" } }),
+      }),
+    );
+    const metadata = await extractor.extract("https://shop.example.com/x");
+    expect(metadata).toEqual({ title: null, author: null, coverUrl: null, isbn: null });
+    expect(warn).toHaveBeenCalledWith('No Book details found on shop.example.com (page title: "Robot check")');
+    warn.mockRestore();
+  });
+
   it("extracts Book details from a JSON-LD document", async () => {
     const extractor = new LinkMetadataExtractor(
       serve({ "https://example.com/dune.jsonld": () => Response.json({ "@type": "Book", name: "Dune" }) }),

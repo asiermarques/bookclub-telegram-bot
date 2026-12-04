@@ -13,9 +13,15 @@ export class LinkMetadataExtractor implements BookMetadataExtractor {
   async extract(canonicalUrl: string): Promise<RawBookMetadata | null> {
     try {
       const document = await guardedFetch(canonicalUrl, this.fetchFn, this.policy);
-      return document.kind === "json"
-        ? findBookInJsonLd(JSON.parse(await document.response.text()))
-        : await extractFromHtml(document.response);
+      if (document.kind === "json") return findBookInJsonLd(JSON.parse(await document.response.text()));
+
+      const { pageTitle, ...metadata } = await extractFromHtml(document.response);
+      if (metadata.title === null) {
+        // The page loaded but had no Book data we understand (or was a bot-check page).
+        const shownTitle = pageTitle === null ? "none" : JSON.stringify(pageTitle.slice(0, 120));
+        console.warn(`No Book details found on ${new URL(document.url).hostname} (page title: ${shownTitle})`);
+      }
+      return metadata;
     } catch (error) {
       // Unreadable links are expected (bot-blocking sites, timeouts, guard refusals): the Book
       // falls back to the manual title. Log the domain to see which sites need better extraction.

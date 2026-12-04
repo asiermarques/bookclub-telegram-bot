@@ -116,6 +116,68 @@ export function shelfMessage({
   return [header, "", ...lines].join("\n");
 }
 
+export const READING_NOW = "Reading now";
+
+export const HISTORY = "History";
+
+/** HTML: a Readings view with no Readings to show (003 FR-004), hinting the matching status commands. */
+export const NOBODY_READING_NOW = "Nobody in this club is reading or wants to read a book yet. Share yours with /book_reading or /book_want.";
+export const NOTHING_IN_HISTORY = "Nobody in this club has finished or abandoned a book yet. Share yours with /book_done or /book_abandon.";
+
+const READING_SECTIONS: Record<ReadingStatus, string> = {
+  reading: "📖 <b>Reading</b>",
+  want_to_read: "🔖 <b>Want to read</b>",
+  finished: "✅ <b>Finished</b>",
+  abandoned: "💤 <b>Abandoned</b>",
+};
+
+/** Member names are capped so a page of ten Books stays below Telegram's 4096-character limit. */
+const MAX_MEMBER_NAME = 40;
+const MAX_MEMBER_NAMES = 160;
+
+/** HTML: as many names as fit (always the first), then how many more Members there are. */
+function memberNames(names: (string | null)[]): string {
+  const shown: string[] = [];
+  let length = 0;
+  for (const name of names.map((n) => truncate(n ?? SOMEONE, MAX_MEMBER_NAME))) {
+    const next = length + (shown.length > 0 ? 2 : 0) + name.length;
+    if (shown.length > 0 && next > MAX_MEMBER_NAMES) break;
+    shown.push(name);
+    length = next;
+  }
+  const hidden = names.length - shown.length;
+  return `${escapeHtml(shown.join(", "))}${hidden > 0 ? ` and ${hidden} more` : ""}`;
+}
+
+/** A Book on a Readings view and the Members (null: unknown name) with the section's status on it. */
+export interface ReadingsEntry extends ShelfEntry {
+  memberNames: (string | null)[];
+}
+
+/**
+ * One page of a Readings view (003): header (view, page), then a section per status with Books
+ * on this page, its heading repeated when it continues from the previous page.
+ */
+export function readingsMessage({
+  heading,
+  sections,
+  page,
+  pageCount,
+}: { heading: string; sections: { status: ReadingStatus; entries: ReadingsEntry[] }[]; page: number; pageCount: number }): string {
+  const header = `👥 <b>${escapeHtml(heading)}</b> · page ${page + 1} of ${pageCount}`;
+  const blocks = sections.map(({ status, entries }) =>
+    [
+      READING_SECTIONS[status],
+      ...entries.map((entry) => {
+        const link = `<a href="${escapeHtml(entry.url)}">${escapeHtml(truncate(entry.name, MAX_SHELF_NAME))}</a>`;
+        const author = entry.author === null ? "" : ` by ${escapeHtml(truncate(entry.author, MAX_SHELF_AUTHOR))}`;
+        return `• ${link}${author} — ${memberNames(entry.memberNames)}`;
+      }),
+    ].join("\n"),
+  );
+  return [header, ...blocks].join("\n\n");
+}
+
 const READING_PROMPTS: Record<ReadingStatus, string> = {
   want_to_read: "Which book do you want to read?",
   reading: "Which book are you reading?",

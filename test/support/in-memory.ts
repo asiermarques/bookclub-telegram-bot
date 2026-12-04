@@ -3,7 +3,7 @@ import type { ClubAuthorizations } from "../../src/application/ports/club-author
 import type { ClubMigration } from "../../src/application/ports/club-migration.ts";
 import type { BookRepository, NewBook } from "../../src/application/ports/book-repository.ts";
 import type { MemberDirectory } from "../../src/application/ports/member-directory.ts";
-import type { ReadingRepository } from "../../src/application/ports/reading-repository.ts";
+import type { BookReadings, ReadingRepository } from "../../src/application/ports/reading-repository.ts";
 import type { Clock, IdGenerator } from "../../src/application/ports/system.ts";
 import type { RawBookMetadata } from "../../src/domain/book-metadata.ts";
 import type { BookMetadata } from "../../src/domain/book-metadata.ts";
@@ -15,6 +15,47 @@ export class InMemoryReadingRepository implements ReadingRepository, ClubMigrati
   readings: Reading[] = [];
   /** Whether the Club has the Book; set by the InMemoryBookRepository holding this Club's Books. */
   bookExists: (clubId: ClubId, bookId: BookId) => boolean = () => true;
+  /** The Club's Book; set by the InMemoryBookRepository holding this Club's Books. */
+  bookOf: (clubId: ClubId, bookId: BookId) => Book | null = () => null;
+
+  /** `members`, when given, names the Members on the Shelf's Readings. */
+  constructor(private readonly members?: InMemoryMemberDirectory) {}
+
+  /** Readings of the Club with one of `statuses` whose Book exists, grouped by Book and status, in listing order. */
+  private bookReadings(clubId: ClubId, statuses: readonly ReadingStatus[]): BookReadings[] {
+    const groups = new Map<string, { book: Book; status: ReadingStatus; readings: Reading[] }>();
+    for (const reading of this.readings) {
+      const book = this.bookOf(clubId, reading.bookId);
+      if (reading.clubId !== clubId || !statuses.includes(reading.status) || book === null) continue;
+      const key = `${reading.status}:${reading.bookId}`;
+      const group = groups.get(key) ?? { book, status: reading.status, readings: [] };
+      group.readings.push(reading);
+      groups.set(key, group);
+    }
+    const latest = (readings: Reading[]) => Math.max(...readings.map((r) => r.updatedAt.getTime()));
+    return [...groups.values()]
+      .sort(
+        (a, b) =>
+          statuses.indexOf(a.status) - statuses.indexOf(b.status) ||
+          latest(b.readings) - latest(a.readings) ||
+          (a.book.id < b.book.id ? 1 : a.book.id > b.book.id ? -1 : 0),
+      )
+      .map(({ book, status, readings }) => ({
+        book,
+        status,
+        members: [...readings]
+          .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime() || a.memberId - b.memberId)
+          .map((r) => ({ id: r.memberId, displayName: this.members?.members.get(r.memberId)?.displayName ?? null })),
+      }));
+  }
+
+  async countBookReadings(clubId: ClubId, statuses: readonly ReadingStatus[]): Promise<number> {
+    return this.bookReadings(clubId, statuses).length;
+  }
+
+  async listBookReadings(clubId: ClubId, statuses: readonly ReadingStatus[], { offset, limit }: { offset: number; limit: number }): Promise<BookReadings[]> {
+    return this.bookReadings(clubId, statuses).slice(offset, offset + limit);
+  }
 
   async setStatus(clubId: ClubId, memberId: MemberId, bookId: BookId, status: ReadingStatus, at: Date): Promise<boolean> {
     if (!this.bookExists(clubId, bookId)) return false;
@@ -47,7 +88,13 @@ export class InMemoryBookRepository implements BookRepository, ClubMigration {
 
   /** `readings`, when given, holds the Readings of these Books: removed with their Book. */
   constructor(private readonly readings?: InMemoryReadingRepository) {
-    if (readings) readings.bookExists = (clubId, bookId) => this.books.some((b) => b.clubId === clubId && b.id === bookId);
+    if (readings) {
+      readings.bookExists = (clubId, bookId) => this.books.some((b) => b.clubId === clubId && b.id === bookId);
+      readings.bookOf = (clubId, bookId) => {
+        const book = this.books.find((b) => b.clubId === clubId && b.id === bookId);
+        return book ? { ...book } : null;
+      };
+    }
   }
 
   async moveClub(from: ClubId, to: ClubId): Promise<void> {

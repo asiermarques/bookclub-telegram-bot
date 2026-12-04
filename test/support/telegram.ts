@@ -76,6 +76,8 @@ export interface MessageOptions {
   entities?: MessageEntity[];
   replyTo?: Pick<Message, "message_id" | "from">;
   chatType?: "group" | "supergroup" | "private";
+  /** Sent as an ephemeral command: seen only by the sender and the bot (message_id 0). */
+  ephemeral?: boolean;
 }
 
 export function messageUpdate(options: MessageOptions): Update {
@@ -84,10 +86,12 @@ export function messageUpdate(options: MessageOptions): Update {
     chatType === "private"
       ? { id: options.from.id, type: "private" as const, first_name: options.from.first_name }
       : { id: options.chatId, type: chatType, title: "Club" };
+  const id = nextIncomingMessageId++;
   return {
     update_id: nextUpdateId++,
     message: {
-      message_id: nextIncomingMessageId++,
+      message_id: options.ephemeral ? 0 : id,
+      ...(options.ephemeral ? { ephemeral_message_id: id } : {}),
       date: 0,
       chat,
       from: options.from,
@@ -109,7 +113,10 @@ export function callbackQueryUpdate(options: {
   from: User;
   data: string;
   messageId?: number;
+  /** The button is on an ephemeral message shown only to the tapper (message_id 0). */
+  ephemeralMessageId?: number;
 }): Update {
+  const ephemeral = options.ephemeralMessageId === undefined ? {} : { ephemeral_message_id: options.ephemeralMessageId, receiver_user: options.from };
   return {
     update_id: nextUpdateId++,
     callback_query: {
@@ -118,7 +125,8 @@ export function callbackQueryUpdate(options: {
       chat_instance: "instance",
       data: options.data,
       message: {
-        message_id: options.messageId ?? 4000,
+        message_id: options.ephemeralMessageId === undefined ? (options.messageId ?? 4000) : 0,
+        ...ephemeral,
         date: 0,
         chat: { id: options.chatId, type: "supergroup", title: "Club" },
         from: TEST_BOT_INFO,

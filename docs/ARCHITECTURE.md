@@ -78,16 +78,18 @@ first; out-of-range pages are clamped to the last one). It also pages the keyboa
 Reading status commands.
 Feature 002: `SetReadingStatus` (the tapper's status on a Book of the Club, replacing any previous
 one; records the Member's name) and `ClearReadingStatus` (deletes the tapper's Reading on a Book).
+Feature 003: `ListShelfReadings` (one page of the Reading now or History view: the Club's
+Readings with the view's statuses, one item per Book and status with its Members, 10 per page,
+clamped like `ListShelfBooks`; `no_books` for a Club without Books).
 
-Planned: Readings on the Shelf (extending `ListShelfBooks`), `RecommendBook`, `SetClubBook`,
-`GetClubBook`.
+Planned: `RecommendBook`, `SetClubBook`, `GetClubBook`.
 
 ### Ports
 
 | Port | Purpose | Adapter |
 |---|---|---|
 | `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books; count and pages newest first (optionally one adder's); removal (with the Book's Readings, one batch) | D1 (`D1BookRepository`) |
-| `ReadingRepository` | Set a Member's status on a Book (upsert, only while the Book is in the Club, in one statement) and clear it | D1 (`D1ReadingRepository`) |
+| `ReadingRepository` | Set a Member's status on a Book (upsert, only while the Book is in the Club, in one statement) and clear it; count and page the Club's Readings with some statuses grouped by Book and status, with the Members' current names (the Shelf's Reading views) | D1 (`D1ReadingRepository`) |
 | `MemberDirectory` | Member display names (record; look up, e.g. to name a Member's list on the Shelf) | D1 (`D1MemberDirectory`) |
 | `ClubMigration` | Move all club-owned rows to a new `chat_id`, idempotently | D1 (`D1ClubMigration`) |
 | `ClubAuthorizations` | Grant (idempotent), revoke and check a group's authorization as a Club | D1 (`D1ClubAuthorizations`) |
@@ -101,7 +103,7 @@ Every repository method takes a `ClubId` as a required argument.
 ## Data model
 
 Every business table is keyed by `chat_id` (ADR 0004). `members`, `books` (migrations
-`0001`–`0003`), `club_authorizations` (`0004`) and `readings` (`0006`) exist; the rest is still a draft.
+`0001`–`0003`), `club_authorizations` (`0004`) and `readings` (`0006`, `0007`) exist; the rest is still a draft.
 
 ```sql
 members         (user_id PK, display_name, updated_at)            -- identity only, never queried across clubs
@@ -120,6 +122,9 @@ club_authorizations (chat_id PK, authorized_by, authorized_at)    -- groups a Bo
 readings        (chat_id, user_id, book_id, status, updated_at,   -- status: want_to_read | reading | finished | abandoned
                  PRIMARY KEY (chat_id, user_id, book_id))          -- one Reading per Member and Book
                  -- index (chat_id, book_id); deleted with their Book, moved with it on a supergroup upgrade
+                 -- covering index (chat_id, status, book_id, updated_at) serves the Shelf's Reading
+                 -- views (0007): each tap reads the Club's Readings with the view's statuses (two
+                 -- index scans: count and page) plus the page's Books and Members
 recommendations (chat_id, id, book_id, from_user_id, created_at, PRIMARY KEY (chat_id, id))
 recommendation_targets (chat_id, recommendation_id, to_user_id)
 club_books      (chat_id, book_id, set_by, set_at, closed_at NULL)
@@ -135,12 +140,23 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
   grammY never calls `getMe`.
 - `callback_data` carries ids only (≤ 64 bytes): `rm:<bookId>` removes a book,
   `rmp:<ownerId>:<page>` pages the owner's removal list; on the Shelf, `sh:a:<page>` shows a page
-  of all the club's Books, `sh:m:<memberId>:<page>` a page of one Member's, and `sh:me` the
-  tapper's ("My books"). Reading status: `rd:<s>:<bookId>` sets status `<s>` (`w`ant, `r`eading,
+  of all the club's Books, `sh:m:<memberId>:<page>` a page of one Member's, `sh:me` the
+  tapper's ("My books"), `sh:r:<page>` a page of the Reading now view and `sh:h:<page>` of History. Reading status: `rd:<s>:<bookId>` sets status `<s>` (`w`ant, `r`eading,
   `f`inished, `a`bandoned) for the tapper, `rdp:<s>:<page>` pages that keyboard, and
   `rdc:<bookId>` clears the tapper's status. The club always comes from the chat.
 - Edits that change nothing (Telegram's "message is not modified", e.g. a Shelf button tapped
-  twice) are treated as done.
+  twice) are treated as done, for public and ephemeral messages alike.
+- **Ephemeral Shelf (003):** `book_shelf` is registered with `is_ephemeral`. An ephemeral command
+  arrives as a normal `message` update (no new `allowed_updates` entry) carrying
+  `ephemeral_message_id` (its `message_id` is 0). The bot answers with `sendMessage` +
+  `reply_parameters.ephemeral_message_id` + `ephemeral_message_parameters.receiver_user_id` (the
+  sender). Taps on an ephemeral message (`callback_query.message.ephemeral_message_id` set) are
+  edited with `editEphemeralMessageText` (the chat, the tapper as receiver, the ephemeral id) —
+  never by `message_id`. Telegram accepts the reply only within 15 seconds of the command or tap,
+  so it is sent in the request path (the gate and a few D1 reads), never via `ctx.waitUntil`.
+  Fallback: a `/book_shelf` without `ephemeral_message_id`, and taps on public Shelf messages, get
+  the public behaviour of 005. Ephemeral delivery is not guaranteed and has no automated test
+  against real Telegram: smoke-test on current clients after each release that touches it.
 - Replies to the bot's own messages and mentions are the only plain messages the bot sees
   (privacy mode on). Mentions are parsed from message entities (`mention`, `text_mention`).
 - `my_chat_member` reports the bot's own membership: a change from out of the group to in it is

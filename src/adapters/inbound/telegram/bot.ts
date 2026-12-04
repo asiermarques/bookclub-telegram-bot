@@ -1,4 +1,4 @@
-import { type Api, Bot, type Context, GrammyError } from "grammy";
+import { type Api, Bot, type Context, GrammyError, type InlineKeyboard } from "grammy";
 import type { BotFullInfo, ChatMember, User } from "grammy/types";
 import type { AddBook } from "../../../application/add-book.ts";
 import type { AuthorizeClub } from "../../../application/authorize-club.ts";
@@ -8,6 +8,7 @@ import type { CompleteBookMetadata } from "../../../application/complete-book-me
 import type { FetchBookMetadata } from "../../../application/fetch-book-metadata.ts";
 import type { ListBooksAddedBy } from "../../../application/list-books-added-by.ts";
 import type { ListShelfBooks } from "../../../application/list-shelf-books.ts";
+import type { ListShelfReadings } from "../../../application/list-shelf-readings.ts";
 import type { MigrateClub } from "../../../application/migrate-club.ts";
 import type { RemoveBook } from "../../../application/remove-book.ts";
 import type { RequestBookDetails } from "../../../application/request-book-details.ts";
@@ -51,7 +52,16 @@ import {
   statusOfCode,
 } from "./reading-keyboard.ts";
 import { REMOVE_BOOK_DATA, REMOVE_PAGE_DATA, removeKeyboard } from "./remove-keyboard.ts";
-import { SHELF_MEMBER_PAGE_DATA, SHELF_MINE_DATA, SHELF_PAGE_DATA, shelfReply } from "./shelf-message.ts";
+import {
+  SHELF_MEMBER_PAGE_DATA,
+  SHELF_MINE_DATA,
+  SHELF_PAGE_DATA,
+  SHELF_READINGS_DATA,
+  type ShelfReply,
+  shelfReadingsReply,
+  shelfReply,
+  viewOfCode,
+} from "./shelf-message.ts";
 
 export interface BotUseCases {
   addBook: AddBook;
@@ -65,6 +75,7 @@ export interface BotUseCases {
   listBooksAddedBy: ListBooksAddedBy;
   removeBook: RemoveBook;
   listShelfBooks: ListShelfBooks;
+  listShelfReadings: ListShelfReadings;
   setReadingStatus: SetReadingStatus;
   clearReadingStatus: ClearReadingStatus;
 }
@@ -90,6 +101,16 @@ interface AddExchange {
 
 /** A Member's message in a Club: what the /book_* handlers need, whether from a command or a mention. */
 type ClubMessageContext = Context & { chat: { id: number }; from: User; msg: { message_id: number } };
+
+/** A button tap on a message in a Club. */
+type CallbackContext = Context & { chat: { id: number }; from: User };
+
+/** A Shelf message to send or to edit a message into: HTML text and its send/edit options. */
+type ShelfMessage = { text: string; options: typeof NO_PREVIEW & { reply_markup?: InlineKeyboard } };
+
+function shelfMessage({ text, keyboard }: ShelfReply): ShelfMessage {
+  return { text, options: { ...NO_PREVIEW, ...(keyboard ? { reply_markup: keyboard } : {}) } };
+}
 
 /** The Club is always the chat the update came from (ADR 0004), never user input. */
 function clubOf(ctx: Context & { chat: { id: number } }): ClubId {
@@ -211,18 +232,43 @@ export function createBot(deps: BotDependencies): Bot {
    * send/edit options (HTML without link previews, paging buttons). `viewer` is who asked: their
    * current Telegram name is used when they are the listed Member.
    */
-  async function shelfFor(ctx: Context & { chat: { id: number } }, viewer: User, page: number, addedBy?: MemberId) {
+  async function shelfFor(ctx: Context & { chat: { id: number } }, viewer: User, page: number, addedBy?: MemberId): Promise<ShelfMessage> {
     const shelf = await useCases.listShelfBooks.execute({ clubId: clubOf(ctx), page, addedBy });
     const adderName = shelf.addedBy?.id === viewer.id ? memberOf(viewer).displayName : (shelf.addedBy?.displayName ?? null);
-    const reply = shelfReply({ shelf, adderName });
-    return { text: reply.text, options: { ...NO_PREVIEW, ...(reply.keyboard ? { reply_markup: reply.keyboard } : {}) } };
+    return shelfMessage(shelfReply({ shelf, adderName }));
   }
 
-  /** `/book_shelf` lists all the Club's Books; `/book_shelf mine` only the requester's (005 US-003). */
+  /**
+   * `/book_shelf` lists all the Club's Books; `/book_shelf mine` only the requester's (005 US-003).
+   * Sent as an ephemeral command, it gets an ephemeral reply only the sender sees (003 US-001);
+   * Telegram accepts that reply only within 15 seconds, so it is sent in the request path.
+   * A normal command still gets the public Shelf.
+   */
   async function showShelf(ctx: ClubMessageContext, args: string): Promise<void> {
     const mine = args.trim().toLowerCase() === "mine";
     const { text, options } = await shelfFor(ctx, ctx.from, 0, mine ? toMemberId(ctx.from.id) : undefined);
-    await ctx.reply(text, options);
+    const ephemeralId = ctx.msg.ephemeral_message_id;
+    await ctx.reply(
+      text,
+      ephemeralId === undefined
+        ? options
+        : { ...options, reply_parameters: { ephemeral_message_id: ephemeralId }, ephemeral_message_parameters: { receiver_user_id: ctx.from.id } },
+    );
+  }
+
+  /**
+   * Replaces the tapped Shelf message: an ephemeral one is edited for the tapper, its only viewer
+   * (003 US-001; its message_id is 0, so only ephemeral_message_id identifies it); a public one, as
+   * in 005. An edit that changes nothing is done.
+   */
+  async function editShelf(ctx: CallbackContext, { text, options }: ShelfMessage): Promise<void> {
+    const ephemeralId = ctx.msg?.ephemeral_message_id;
+    await editIgnoringUnchanged(() =>
+      ephemeralId === undefined
+        ? ctx.editMessageText(text, options)
+        : ctx.api.editEphemeralMessageText(ctx.chat.id, ctx.from.id, ephemeralId, text, options),
+    );
+    await ctx.answerCallbackQuery();
   }
 
   /** A Reading status command (002): a keyboard of the Club's Books, newest first, for any Member to tap. */
@@ -316,19 +362,22 @@ export function createBot(deps: BotDependencies): Bot {
   // list keeps listing that Member's Books, whoever taps (005 BR-003).
   clubs.callbackQuery([SHELF_PAGE_DATA, SHELF_MEMBER_PAGE_DATA], async (ctx) => {
     const [, first = "", second] = ctx.match;
-    const { text, options } =
+    const shelf =
       second === undefined
         ? await shelfFor(ctx, ctx.from, Number(first))
         : await shelfFor(ctx, ctx.from, Number(second), toMemberId(Number(first)));
-    await editIgnoringUnchanged(() => ctx.editMessageText(text, options));
-    await ctx.answerCallbackQuery();
+    await editShelf(ctx, shelf);
   });
 
   // The "My books" toggle always means the tapper (005 US-004); "All books" is page 1 of all Books.
-  clubs.callbackQuery(SHELF_MINE_DATA, async (ctx) => {
-    const { text, options } = await shelfFor(ctx, ctx.from, 0, toMemberId(ctx.from.id));
-    await editIgnoringUnchanged(() => ctx.editMessageText(text, options));
-    await ctx.answerCallbackQuery();
+  clubs.callbackQuery(SHELF_MINE_DATA, async (ctx) => editShelf(ctx, await shelfFor(ctx, ctx.from, 0, toMemberId(ctx.from.id))));
+
+  // The Reading now and History views (003): any Member can open and page them; each tap reads the
+  // Club's Readings afresh.
+  clubs.callbackQuery(SHELF_READINGS_DATA, async (ctx) => {
+    const view = viewOfCode(ctx.match[1] ?? "");
+    const page = await useCases.listShelfReadings.execute({ clubId: clubOf(ctx), view, page: Number(ctx.match[2]) });
+    await editShelf(ctx, shelfMessage(shelfReadingsReply(page)));
   });
 
   // A Reading status keyboard is shared: whoever taps a Book sets their own status (002 BR-002), and

@@ -43,7 +43,7 @@ Other cases:
 |---|---|
 | `/book_add <link>` | Adds a book to the club from its link. |
 | `/book_remove` | Shows the books you added; tap one to remove it. |
-| `/book_shelf` | Lists the club's books. `/book_shelf mine` lists only the ones you added. |
+| `/book_shelf` | Shows the club's shelf, only to you: its books, who is reading what, and what members finished or abandoned. `/book_shelf mine` starts with the books you added. |
 | `/book_want` | Pick a club book you want to read. |
 | `/book_reading` | Pick a club book you're reading. |
 | `/book_done` | Pick a club book you finished. |
@@ -90,17 +90,28 @@ Dune — Frank Herbert
   send `/book_remove` themselves.
 - If you haven't added any books, the bot tells you there's nothing to remove.
 
-### List the club's books: `/book_shelf`
+### The club's shelf: `/book_shelf`
 
+- **Only you see it.** Other members don't see your `/book_shelf`, and the bot answers with a
+  message only you can see. Paging and switching lists edit that message for you alone, so the
+  chat stays clean. Telegram may not deliver it if you're offline, and it can disappear after a
+  while or when you restart the app: just send `/book_shelf` again. (On an older Telegram app that
+  sends `/book_shelf` as a normal message, the bot answers in the group as before.)
 - The bot lists the club's books, **most recently added first**, 10 per page. Each book shows
   its title (a link to the book's page) and its author; a book without a title shows its link label.
 - The header says how many books there are and which page you're on. Use « Previous / Next »
-  to move between pages; the bot edits the same message.
+  to move between pages.
 - `/book_shelf mine` lists only the books **you** added in this club.
-- Under the list, **All books** / **My books** switch between the two lists. *My books* always
-  shows the books of the member who taps it.
-- Anyone can tap the buttons. Turning the pages of someone's list keeps showing their books.
-- The list is read again on every tap, so it always reflects books added or removed since.
+- Under the list, the buttons switch between four lists (a ✓ marks the one shown):
+  - **All books** / **My books** — the club's books, or the ones you added.
+  - **Reading now** — who is reading each book, then who wants to read it, for example
+    "Dune by Frank Herbert — Alice, Bob".
+  - **History** — who finished each book, then who abandoned it.
+- Members are shown by their current Telegram name; a long list ends with "and N more". Books
+  where somebody changed their status most recently come first.
+- If nobody is reading anything yet, *Reading now* suggests `/book_reading` and `/book_want`; an
+  empty *History* suggests `/book_done` and `/book_abandon`.
+- Every tap reads the shelf again, so it always reflects books and statuses changed since.
 
 ### Track your reading: `/book_want`, `/book_reading`, `/book_done`, `/book_abandon`
 
@@ -128,6 +139,6 @@ Planned, not available yet (see [`PRODUCT.md`](PRODUCT.md)):
 
 | Command | Purpose |
 |---|---|
-| `/book_shelf` (more) | Also see who in the club is reading what, and the current club book. |
+| `/book_shelf` (more) | Also see the current club book. |
 | `/book_recommend` | Recommend a club book to the club, optionally mentioning members. |
 | `/book_club` | Show or set the book the club reads together. |

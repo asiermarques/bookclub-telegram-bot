@@ -5,6 +5,7 @@ import { RequestBookDetails } from "../../src/application/request-book-details.t
 import { ListBooksAddedBy } from "../../src/application/list-books-added-by.ts";
 import { RemoveBook } from "../../src/application/remove-book.ts";
 import { ListShelfBooks } from "../../src/application/list-shelf-books.ts";
+import { ListShelfReadings } from "../../src/application/list-shelf-readings.ts";
 import { ClearReadingStatus } from "../../src/application/clear-reading-status.ts";
 import { SetReadingStatus } from "../../src/application/set-reading-status.ts";
 import { MigrateClub } from "../../src/application/migrate-club.ts";
@@ -27,11 +28,11 @@ export function botFixture({
   operators = String(ALICE.id),
   authorizedClubs = [CLUB_A, CLUB_B],
 }: { operators?: string; authorizedClubs?: number[] } = {}) {
-  const readings = new InMemoryReadingRepository();
+  const members = new InMemoryMemberDirectory();
+  const readings = new InMemoryReadingRepository(members);
   const books = new InMemoryBookRepository(readings);
   const authorizations = new InMemoryClubAuthorizations();
   for (const chatId of authorizedClubs) authorizations.byClub.set(toClubId(chatId), { by: toMemberId(ALICE.id), at: new Date(0) });
-  const members = new InMemoryMemberDirectory();
   const extractor = new FakeMetadataExtractor();
   const background: Promise<unknown>[] = [];
   const bot = createBot({
@@ -55,6 +56,7 @@ export function botFixture({
       listBooksAddedBy: new ListBooksAddedBy(books),
       removeBook: new RemoveBook(books),
       listShelfBooks: new ListShelfBooks(books, members),
+      listShelfReadings: new ListShelfReadings(readings, books),
       setReadingStatus: new SetReadingStatus(books, readings, members, fixedClock()),
       clearReadingStatus: new ClearReadingStatus(books, readings),
     },

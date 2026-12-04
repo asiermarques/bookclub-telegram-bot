@@ -18,7 +18,7 @@ or a store.
 | **Reading status** | One of: `want_to_read`, `reading`, `finished`, `abandoned`. |
 | **Recommendation** | A member recommending a book to the club, optionally addressed to specific members. |
 | **Club book** | The single book the club is currently reading together. At most one active per club. |
-| **Shelf** | The club's list of its Books (all of them, or those one member added) and, planned (requisites 003), who is reading what. |
+| **Shelf** | The club's lists, opened with `/book_shelf`: its Books (all of them, or those one member added) and its Readings (who is reading or wants to read what, and who finished or abandoned what). |
 | **Bot operator** | A Telegram user, identified by user id, whom the deployment allows to authorize groups as clubs by adding the bot. Not a Telegram role: unrelated to a group's owner or admins. |
 
 ## Features
@@ -68,14 +68,31 @@ or a store.
   The header gives the number of Books and the page.
 - `/book_shelf mine` lists only the Books the requesting member added in this club. Paging a
   member's list keeps showing that member's Books, whoever taps.
-- An "All books | My books" toggle under the list switches lists from page 1; "My books" always
-  means the member who taps it.
-- Every tap reads the list afresh: Books added or removed since are reflected, and a page that no
-  longer exists shows the last one. Any member can tap the buttons.
+- **Private Shelf (003):** `/book_shelf` is an *ephemeral* command: other members don't see it
+  being sent, and the bot answers with an ephemeral message only the requester sees. Its buttons
+  edit that message for the requester only, so browsing the Shelf adds nothing to the chat.
+  Telegram doesn't guarantee ephemeral messages arrive, and they may disappear after a while or
+  when the app restarts; sending `/book_shelf` again reopens the Shelf. A `/book_shelf` that
+  arrives as a normal message (e.g. from a client without ephemeral commands) still gets the
+  public Shelf, and its buttons edit that public message for everyone.
+- Under the list, a toggle switches lists from page 1, on two rows: **All books | My books** and
+  **Reading now | History**. "My books" always means the member who taps it. A `✓` marks the list
+  shown.
+- **Reading now (003)** shows the club's Readings in two sections, *Reading* then *Want to read*;
+  **History** shows *Finished* then *Abandoned*. Each entry is a Book (linked title and author, or
+  link-derived label) followed by the members with that status on it, by their current display
+  names, in the order they set it; a long list of names ends with "and N more". Empty sections are
+  omitted. Entries are ordered by section, then by the most recent status change first; 10 per
+  page with the same « Previous / Next » buttons, and a section continuing on the next page
+  repeats its heading.
+- Every tap reads the list afresh: Books and Readings added, changed or removed since are
+  reflected, and a page that no longer exists shows the last one. Any member can tap the buttons.
 - A club with no Books gets a hint to use `/book_add`; a member who added none is told so, and
-  keeps the toggle to switch back.
-- Planned (requisites 003): who is reading what (Readings exist since 002), and the current
-  club book.
+  keeps the toggle to switch back. A Reading view with nothing to show says nobody is reading
+  or wants to read a book yet (hinting `/book_reading` and `/book_want`), or nobody has finished
+  or abandoned one (hinting `/book_done` and `/book_abandon`), and keeps the toggle.
+- Removing a Book removes it from every list, along with its Readings.
+- Planned: the current club book on the Shelf.
 
 ### Recommend
 - `/book_recommend` — recommend a club book to the whole club, optionally mentioning
@@ -107,6 +124,8 @@ or a store.
 ### Interaction model
 - Slash commands with a `book_` prefix are the primary interface and are registered with
   `setMyCommands` (group chats only) so they autocomplete. (`.` is not allowed in Telegram command names.)
+  `/book_shelf` is registered as ephemeral (see Shelf); the other commands and their
+  confirmations stay public.
 - Mentions (`@<bot> add <url>`, `@<bot> remove`) are accepted as aliases when Telegram delivers
   them, but the product never depends on them. An unknown action gets the list of commands.
 - When a group is upgraded to a supergroup (new `chat_id`), the club keeps its data.

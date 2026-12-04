@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALICE, BOB, callbackQueryUpdate, messageUpdate } from "../support/telegram.ts";
-import { authorizeClub, sendUpdate } from "./send-update.ts";
+import { authorizeClub, booksOf, sendUpdate } from "./send-update.ts";
 import { stubTelegramApi } from "./telegram-api.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -40,5 +40,54 @@ describe("/book_shelf through the Worker (005)", () => {
     const mine = String(telegram.filter((call) => call.method === "editMessageText").at(-1)?.payload.text);
     expect(mine).toContain("Books added by Bob");
     expect(mine).toContain("1 book");
+  });
+});
+
+describe("the private Shelf and its Reading views through the Worker (003)", () => {
+  it("answers an ephemeral /book_shelf privately and edits it privately", async () => {
+    const telegram = stubTelegramApi();
+    await authorizeClub(-721);
+    for (let n = 1; n <= 11; n++) await sendUpdate(messageUpdate({ chatId: -721, from: ALICE, text: `/book_add https://example.com/p/${n}` }));
+    telegram.length = 0;
+
+    const command = messageUpdate({ chatId: -721, from: BOB, text: "/book_shelf", ephemeral: true });
+    await sendUpdate(command);
+    expect(telegram.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(telegram[0]?.payload).toMatchObject({
+      chat_id: -721,
+      reply_parameters: { ephemeral_message_id: command.message?.ephemeral_message_id },
+      ephemeral_message_parameters: { receiver_user_id: BOB.id },
+    });
+
+    await sendUpdate(callbackQueryUpdate({ chatId: -721, from: BOB, data: "sh:a:1", ephemeralMessageId: 3 }));
+    const edit = telegram.find((call) => call.method === "editEphemeralMessageText");
+    expect(edit?.payload).toMatchObject({ chat_id: -721, receiver_user_id: BOB.id, ephemeral_message_id: 3 });
+    expect(String(edit?.payload.text)).toContain("page 2 of 2");
+  });
+
+  it("shows who is reading what, and the history, from D1 and only for this Club", async () => {
+    const telegram = stubTelegramApi();
+    await authorizeClub(-722);
+    await authorizeClub(-723);
+    await sendUpdate(messageUpdate({ chatId: -722, from: ALICE, text: "/book_add https://example.com/a" }));
+    await sendUpdate(messageUpdate({ chatId: -722, from: ALICE, text: "/book_add https://example.com/b" }));
+    await sendUpdate(messageUpdate({ chatId: -723, from: ALICE, text: "/book_add https://example.com/elsewhere" }));
+    const [a, b] = (await booksOf(-722)).map((book) => book.id);
+    const [elsewhere] = (await booksOf(-723)).map((book) => book.id);
+    await sendUpdate(callbackQueryUpdate({ chatId: -722, from: ALICE, data: `rd:r:${a}` }));
+    await sendUpdate(callbackQueryUpdate({ chatId: -722, from: BOB, data: `rd:r:${a}` }));
+    await sendUpdate(callbackQueryUpdate({ chatId: -722, from: BOB, data: `rd:f:${b}` }));
+    await sendUpdate(callbackQueryUpdate({ chatId: -723, from: ALICE, data: `rd:w:${elsewhere}` }));
+
+    await sendUpdate(callbackQueryUpdate({ chatId: -722, from: BOB, data: "sh:r:0" }));
+    const readingNow = String(telegram.filter((call) => call.method === "editMessageText").at(-1)?.payload.text);
+    expect(readingNow).toContain('<b>Reading</b>\n• <a href="https://example.com/a">example.com/a</a> — Alice, Bob');
+    expect(readingNow).not.toContain("Want to read");
+    expect(readingNow).not.toContain("example.com/b");
+
+    await sendUpdate(callbackQueryUpdate({ chatId: -722, from: BOB, data: "sh:h:0" }));
+    const history = String(telegram.filter((call) => call.method === "editMessageText").at(-1)?.payload.text);
+    expect(history).toContain('<b>Finished</b>\n• <a href="https://example.com/b">example.com/b</a> — Bob');
+    expect(history).not.toContain("elsewhere");
   });
 });

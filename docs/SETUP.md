@@ -308,6 +308,12 @@ Run `npm run bot:setup` again only when:
 Re-running it is harmless. If you renamed the bot in @BotFather, store its new output as
 `BOT_INFO` too.
 
+**Upgrading a deployment from before the private Shelf (requirement 003).** The release adds a
+migration (`0007`, an index) and makes `/book_shelf` an ephemeral command: run
+`npm run db:migrate:remote`, then `npm run deploy`, then re-run `npm run bot:setup` so Telegram
+registers `/book_shelf` as ephemeral. Until then, `/book_shelf` keeps working publicly. Check it
+in a real group: send `/book_shelf` from one account and confirm another account sees nothing.
+
 **Upgrading a deployment from before Club access (requirement 004).** The release adds a
 migration, a secret and an update type:
 

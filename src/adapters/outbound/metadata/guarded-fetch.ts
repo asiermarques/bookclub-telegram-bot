@@ -16,7 +16,11 @@ export interface FetchedDocument {
   /** The final URL after redirects. */
   url: string;
   kind: "html" | "json";
-  text: string;
+  /**
+   * The unread response, its body capped at the policy's byte limit. Read it as a stream so a
+   * reader can stop as soon as it has what it needs; cancelling it stops the download.
+   */
+  response: Response;
 }
 
 export class FetchRefusedError extends Error {
@@ -58,31 +62,34 @@ function documentKind(contentType: string | null): FetchedDocument["kind"] | nul
   return null;
 }
 
-function decoderFor(contentType: string | null): TextDecoder {
-  const charset = /charset=["']?([\w-]+)/i.exec(contentType ?? "")?.[1];
-  try {
-    return new TextDecoder(charset ?? "utf-8");
-  } catch {
-    return new TextDecoder("utf-8");
-  }
+/** Passes through at most maxBytes of the body, then stops downloading. A truncated page is still useful. */
+function capBytes(body: ReadableStream<Uint8Array>, maxBytes: number): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let received = 0;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (received >= maxBytes) {
+        await reader.cancel();
+        controller.close();
+        return;
+      }
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.close();
+        return;
+      }
+      const chunk = value.byteLength > maxBytes - received ? value.subarray(0, maxBytes - received) : value;
+      received += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
 }
 
-/** Reads at most maxBytes of the body, then stops downloading. A truncated page is still useful. */
-async function readCapped(response: Response, maxBytes: number): Promise<string> {
-  const decoder = decoderFor(response.headers.get("content-type"));
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  let text = "";
-  let received = 0;
-  while (received < maxBytes) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    const chunk = value.byteLength > maxBytes - received ? value.subarray(0, maxBytes - received) : value;
-    received += chunk.byteLength;
-    text += decoder.decode(chunk, { stream: true });
-  }
-  await reader.cancel();
-  return text + decoder.decode();
+/** Keeps the content type, so HTMLRewriter decodes the page with its declared charset. */
+function cappedResponse(response: Response, maxBytes: number): Response {
+  const headers = { "content-type": response.headers.get("content-type") ?? "" };
+  return new Response(response.body ? capBytes(response.body, maxBytes) : null, { headers });
 }
 
 export async function guardedFetch(
@@ -122,6 +129,6 @@ export async function guardedFetch(
       throw new FetchRefusedError(`Unsupported content type from ${current.hostname}`);
     }
 
-    return { url: current.toString(), kind, text: await readCapped(response, policy.maxBytes) };
+    return { url: current.toString(), kind, response: cappedResponse(response, policy.maxBytes) };
   }
 }

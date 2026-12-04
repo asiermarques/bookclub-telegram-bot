@@ -68,19 +68,39 @@ function decodeEntities(value: string): string {
 
 const isUrl = (value: string) => /^https?:\/\//i.test(value);
 
+function parseJsonLdBlock(block: string): RawBookMetadata | null {
+  try {
+    return findBookInJsonLd(JSON.parse(block));
+  } catch {
+    return null; // Malformed JSON-LD is common; the next block may do.
+  }
+}
+
 /**
  * Reads Book details from an HTML page (ADR 0003): JSON-LD schema.org/Book first, then
  * OpenGraph (`og:title`, `og:image`, `books:author`, `books:isbn`) for missing fields.
+ *
+ * The page is parsed as it streams in, and reading stops once `<head>` has ended and a JSON-LD
+ * Book has been found: OpenGraph lives in `<head>`, so nothing further can improve the result.
+ * Book pages can weigh ~1 MB (Goodreads) while all their data sits in the first few KB.
  */
-export async function extractFromHtml(html: string): Promise<BookMetadata> {
-  const jsonLdBlocks: string[] = [];
+export async function extractFromHtml(page: Response | string): Promise<BookMetadata> {
   const meta = new Map<string, string>();
+  // Written by the rewriter's handlers as the page streams in.
+  const state: { jsonLdBlock: string; fromJsonLd: RawBookMetadata | null; headEnded: boolean } = {
+    jsonLdBlock: "",
+    fromJsonLd: null,
+    headEnded: false,
+  };
 
-  await new HTMLRewriter()
+  const transformed = new HTMLRewriter()
     .on('script[type="application/ld+json"]', {
-      element: () => void jsonLdBlocks.push(""),
       text: (chunk) => {
-        jsonLdBlocks[jsonLdBlocks.length - 1] += chunk.text;
+        if (state.fromJsonLd) return;
+        state.jsonLdBlock += chunk.text;
+        if (!chunk.lastInTextNode) return;
+        state.fromJsonLd = parseJsonLdBlock(state.jsonLdBlock);
+        state.jsonLdBlock = "";
       },
     })
     .on("meta", {
@@ -90,18 +110,21 @@ export async function extractFromHtml(html: string): Promise<BookMetadata> {
         if (key && content && !meta.has(key)) meta.set(key, decodeEntities(content));
       },
     })
-    .transform(new Response(html))
-    .arrayBuffer();
+    .on("head", {
+      element: (element) => element.onEndTag(() => void (state.headEnded = true)),
+    })
+    .transform(typeof page === "string" ? new Response(page) : page);
 
-  let fromJsonLd: RawBookMetadata | null = null;
-  for (const block of jsonLdBlocks) {
-    try {
-      fromJsonLd = findBookInJsonLd(JSON.parse(block));
-    } catch {
-      continue; // Malformed JSON-LD is common; try the next block.
+  const reader = transformed.body?.getReader();
+  while (reader) {
+    const { done } = await reader.read();
+    if (done) break;
+    if (state.headEnded && state.fromJsonLd) {
+      await reader.cancel();
+      break;
     }
-    if (fromJsonLd) break;
   }
+  const { fromJsonLd } = state;
 
   const ogAuthor = meta.get("books:author") ?? meta.get("book:author");
   return {

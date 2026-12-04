@@ -89,6 +89,57 @@ describe("extractFromHtml", () => {
     expect((await extractFromHtml(html)).title).toBe(`Tom & Jerry — "Best" 'Of'`);
   });
 
+  it("reads a streamed page decoded with its declared charset", async () => {
+    const html = page('<meta property="og:title" content="Cien años">');
+    const latin1 = Uint8Array.from(html, (char) => char.charCodeAt(0)); // "ñ" is 0xF1 in ISO-8859-1.
+    const response = new Response(latin1, { headers: { "content-type": "text/html; charset=iso-8859-1" } });
+    expect((await extractFromHtml(response)).title).toBe("Cien años");
+  });
+
+  describe("stopping early on large pages", () => {
+    /** A page served in chunks: its head, then the given body chunks. Counts how many chunks were pulled. */
+    function streamedPage(head: string, body: string[]) {
+      const chunks = [`<!doctype html><html><head>${head}</head><body>`, ...body, "</body></html>"];
+      const read = { chunks: 0 };
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const chunk = chunks[read.chunks++];
+          if (chunk === undefined) controller.close();
+          else controller.enqueue(new TextEncoder().encode(chunk));
+        },
+      });
+      return { response: new Response(stream, { headers: { "content-type": "text/html" } }), read, total: chunks.length };
+    }
+    const filler = Array.from({ length: 20 }, () => `<p>${"x".repeat(1000)}</p>`);
+
+    it("stops reading once <head> has ended with a JSON-LD Book", async () => {
+      const { response, read, total } = streamedPage(
+        `<meta property="og:image" content="https://covers.example.com/og.jpg">${jsonLd({ "@type": "Book", name: "Dune" })}`,
+        filler,
+      );
+      expect(await extractFromHtml(response)).toMatchObject({ title: "Dune", coverUrl: "https://covers.example.com/og.jpg" });
+      expect(read.chunks).toBeLessThan(5);
+      expect(total).toBe(22);
+    });
+
+    it("keeps reading the body when <head> has no JSON-LD Book", async () => {
+      const { response, read, total } = streamedPage(`<meta property="og:title" content="Dune | Shop">`, [
+        ...filler,
+        jsonLd({ "@type": "Book", name: "Dune", author: "Frank Herbert" }),
+        ...filler,
+      ]);
+      expect(await extractFromHtml(response)).toMatchObject({ title: "Dune", author: "Frank Herbert" });
+      expect(read.chunks).toBeGreaterThan(filler.length);
+      expect(read.chunks).toBeLessThan(total);
+    });
+
+    it("reads to the end when the page has no JSON-LD Book", async () => {
+      const { response, read, total } = streamedPage(`<meta property="og:title" content="Dune">`, filler);
+      expect((await extractFromHtml(response)).title).toBe("Dune");
+      expect(read.chunks).toBeGreaterThanOrEqual(total);
+    });
+  });
+
   it("returns empty metadata for a page without book data", async () => {
     expect(await extractFromHtml(page("<title>Hello</title>"))).toEqual({ title: null, author: null, coverUrl: null, isbn: null });
   });

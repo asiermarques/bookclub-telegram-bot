@@ -44,11 +44,10 @@ describe("isAllowedUrl", () => {
 describe("guardedFetch", () => {
   it("returns the decoded HTML of an allowed page", async () => {
     const { fetchFn } = sites({ "https://example.com/a": () => htmlResponse("<title>Ok</title>") });
-    expect(await guardedFetch("https://example.com/a", fetchFn)).toEqual({
-      url: "https://example.com/a",
-      kind: "html",
-      text: "<title>Ok</title>",
-    });
+    const document = await guardedFetch("https://example.com/a", fetchFn);
+    expect(document).toMatchObject({ url: "https://example.com/a", kind: "html" });
+    expect(await document.response.text()).toBe("<title>Ok</title>");
+    expect(document.response.headers.get("content-type")).toBe("text/html; charset=utf-8");
   });
 
   it("identifies the bot with its own User-Agent", async () => {
@@ -117,7 +116,21 @@ describe("guardedFetch", () => {
   it("stops reading at the byte cap", async () => {
     const { fetchFn } = sites({ "https://example.com/big": () => htmlResponse("a".repeat(5000)) });
     const document = await guardedFetch("https://example.com/big", fetchFn, { timeoutMs: 1000, maxRedirects: 3, maxBytes: 1024 });
-    expect(document.text.length).toBe(1024);
+    expect((await document.response.text()).length).toBe(1024);
+  });
+
+  it("stops downloading when the reader cancels", async () => {
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull: (controller) => controller.enqueue(new TextEncoder().encode("<p>more</p>")),
+      cancel: () => void (cancelled = true),
+    });
+    const { fetchFn } = sites({ "https://example.com/endless": () => new Response(endless, { headers: { "content-type": "text/html" } }) });
+    const document = await guardedFetch("https://example.com/endless", fetchFn);
+    const reader = document.response.body!.getReader();
+    await reader.read();
+    await reader.cancel();
+    expect(cancelled).toBe(true);
   });
 
   it("times out slow responses", async () => {

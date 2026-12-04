@@ -1,7 +1,8 @@
 # Book club bot
 
 A Telegram bot that turns a group chat into a book club: members add books by link, and (soon)
-track what they read. See `docs/PRODUCT.md` for scope and `docs/ARCHITECTURE.md` for the design.
+track what they read. See `docs/USER_GUIDE.md` for how to use it, `docs/PRODUCT.md` for scope
+and `docs/ARCHITECTURE.md` for the design.
 
 Runs on Cloudflare Workers + D1, built with grammY and TypeScript.
 

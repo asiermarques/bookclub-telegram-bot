@@ -202,8 +202,8 @@ export const readingSet = (memberName: string, label: string, status: ReadingSta
 /** The button on a status confirmation: clears the status of whoever taps it (002 US-003). */
 export const CLEAR_MY_STATUS = "Clear my status";
 
-/** HTML: posted in the group when a Member clears their Reading status on a Book. */
-export const readingCleared = (memberName: string, label: string) => `↩️ ${escapeHtml(memberName)} cleared their status on ${b(label)}.`;
+/** HTML: shown only to the Member who cleared their Reading status on a Book (006 US-003). */
+export const readingCleared = (label: string) => `↩️ You cleared your status on ${b(label)}.`;
 
 /** Plain text, a button toast (≤ 200 characters): "Clear my status" tapped by a Member without a Reading on the Book. */
 export const noReadingToClear = (label: string) => `You have no status on ${truncate(label, 150)}.`;

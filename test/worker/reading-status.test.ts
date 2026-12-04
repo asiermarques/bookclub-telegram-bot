@@ -67,7 +67,7 @@ describe("Reading status through the Worker (002)", () => {
     expect(await readingsOf(-803)).toEqual([`${BOB.id}:${x?.id}:finished`]);
   });
 
-  it("clears a Member's status from the button on the confirmation (US-003)", async () => {
+  it("clears a Member's status from the button on the confirmation, confirming only to them (US-003, 006 US-003)", async () => {
     const telegram = stubTelegramApi();
     await authorizeClub(-804);
     await sendUpdate(messageUpdate({ chatId: -804, from: ALICE, text: "/book_add https://example.com/x" }));
@@ -78,9 +78,41 @@ describe("Reading status through the Worker (002)", () => {
     const clear = (confirmation?.payload.reply_markup as { inline_keyboard: Keyboard }).inline_keyboard.flat()[0]!;
     expect(clear).toEqual({ text: "Clear my status", callback_data: `rdc:${x?.id}` });
 
-    await sendUpdate(callbackQueryUpdate({ chatId: -804, from: BOB, data: clear.callback_data }));
+    const tap = callbackQueryUpdate({ chatId: -804, from: BOB, data: clear.callback_data });
+    await sendUpdate(tap);
 
     expect(await readingsOf(-804)).toEqual([`${ALICE.id}:${x?.id}:reading`]);
-    expect(String(telegram.filter((call) => call.method === "sendMessage").at(-1)?.payload.text)).toContain("Bob cleared their status");
+    const cleared = telegram.filter((call) => call.method === "sendMessage").at(-1);
+    expect(String(cleared?.payload.text)).toContain("You cleared your status");
+    expect(cleared?.payload.ephemeral_message_parameters).toEqual({ callback_query_id: tap.callback_query?.id });
+  });
+});
+
+describe("private status keyboards through the Worker (006 US-002)", () => {
+  it("opens a private keyboard, announces each status publicly and never touches the keyboard", async () => {
+    const telegram = stubTelegramApi();
+    await authorizeClub(-811);
+    for (let n = 1; n <= 11; n++) await sendUpdate(messageUpdate({ chatId: -811, from: ALICE, text: `/book_add https://example.com/s/${n}` }));
+    telegram.length = 0;
+
+    const command = messageUpdate({ chatId: -811, from: BOB, text: "/book_reading", ephemeral: true });
+    await sendUpdate(command);
+    expect(telegram[0]?.payload).toMatchObject({
+      chat_id: -811,
+      reply_parameters: { ephemeral_message_id: command.message?.ephemeral_message_id },
+      ephemeral_message_parameters: { receiver_user_id: BOB.id },
+    });
+    const [first, second] = (telegram[0]?.payload.reply_markup as { inline_keyboard: Keyboard }).inline_keyboard.flat();
+
+    await sendUpdate(callbackQueryUpdate({ chatId: -811, from: BOB, data: first!.callback_data, ephemeralMessageId: 5 }));
+    await sendUpdate(callbackQueryUpdate({ chatId: -811, from: BOB, data: second!.callback_data, ephemeralMessageId: 5 }));
+    await sendUpdate(callbackQueryUpdate({ chatId: -811, from: BOB, data: "rdp:r:1", ephemeralMessageId: 5 }));
+
+    expect(await readingsOf(-811)).toHaveLength(2);
+    const announcements = telegram.filter((call) => call.method === "sendMessage").slice(1);
+    expect(announcements.map((call) => call.payload.chat_id)).toEqual([-811, -811]);
+    expect(announcements.every((call) => String(call.payload.text).includes("Bob is reading"))).toBe(true);
+    expect(announcements.every((call) => call.payload.ephemeral_message_parameters === undefined)).toBe(true);
+    expect(telegram.filter((call) => call.method.startsWith("edit")).map((call) => call.method)).toEqual(["editEphemeralMessageReplyMarkup"]);
   });
 });

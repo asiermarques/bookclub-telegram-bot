@@ -412,6 +412,105 @@ describe("/book_remove (US-006)", () => {
   });
 });
 
+describe("private removal (006 US-001)", () => {
+  type Keyboard = { text: string; callback_data: string }[][];
+  const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
+    ((call?.payload.reply_markup as { inline_keyboard?: Keyboard } | undefined)?.inline_keyboard ?? []);
+  const publicEdits = (calls: ReturnType<typeof botFixture>["calls"]) =>
+    calls.filter((call) => call.method === "editMessageText" || call.method === "editMessageReplyMarkup");
+
+  /** Alice added Books 1..count to CLUB_A (b1 oldest); Bob is reading b1. */
+  async function aliceAdded(count: number, clubId = CLUB_A) {
+    const fixture = botFixture();
+    for (let n = 1; n <= count; n++) {
+      await fixture.books.addIfAbsent({ clubId: toClubId(clubId), id: `b${n}`, canonicalUrl: `https://example.com/${n}`, addedBy: toMemberId(ALICE.id), addedAt: new Date(n) });
+    }
+    if (count > 0) await fixture.readings.setStatus(toClubId(clubId), toMemberId(BOB.id), "b1", "reading", new Date(0));
+    return fixture;
+  }
+
+  it("answers an ephemeral /book_remove with the requester's first 8 Books, privately", async () => {
+    const { bot, calls } = await aliceAdded(10);
+    const update = messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_remove", ephemeral: true });
+    await bot.handleUpdate(update);
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage"]);
+    const [reply] = calls;
+    expect(reply?.payload).toMatchObject({
+      chat_id: CLUB_A,
+      text: "Which of your books do you want to remove?",
+      reply_parameters: { ephemeral_message_id: update.message?.ephemeral_message_id },
+      ephemeral_message_parameters: { receiver_user_id: ALICE.id },
+    });
+    expect(keyboardOf(reply).flat().filter((button) => button.callback_data.startsWith("rm:"))).toHaveLength(8);
+  });
+
+  it("tells only the requester there is nothing to remove", async () => {
+    const { bot, calls } = await aliceAdded(0);
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_remove", ephemeral: true }));
+
+    const [reply] = callsOf(calls, "sendMessage");
+    expect(String(reply?.payload.text)).toContain("nothing to remove");
+    expect(reply?.payload.ephemeral_message_parameters).toEqual({ receiver_user_id: ALICE.id });
+  });
+
+  it("turns the page of an ephemeral list by editing its buttons for the requester only", async () => {
+    const { bot, calls } = await aliceAdded(10);
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rmp:${ALICE.id}:1`, ephemeralMessageId: 55 }));
+
+    expect(publicEdits(calls)).toEqual([]);
+    const [edit] = callsOf(calls, "editEphemeralMessageReplyMarkup");
+    expect(edit?.payload).toMatchObject({ chat_id: CLUB_A, receiver_user_id: ALICE.id, ephemeral_message_id: 55 });
+    expect(keyboardOf(edit).flat().map((button) => button.callback_data)).toEqual(["rm:b9", "rm:b10", `rmp:${ALICE.id}:0`]);
+    expect(callsOf(calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("removes a Book and its Readings from an ephemeral list, confirming only in that message", async () => {
+    const { bot, calls, books, readings } = await aliceAdded(2);
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rm:b1", ephemeralMessageId: 56 }));
+
+    expect(books.books.map((book) => book.id)).toEqual(["b2"]);
+    expect(readings.readings).toEqual([]);
+    expect(callsOf(calls, "sendMessage")).toEqual([]);
+    expect(publicEdits(calls)).toEqual([]);
+    const [edit] = callsOf(calls, "editEphemeralMessageText");
+    expect(edit?.payload).toMatchObject({ chat_id: CLUB_A, receiver_user_id: ALICE.id, ephemeral_message_id: 56, parse_mode: "HTML" });
+    expect(String(edit?.payload.text)).toContain("Removed <b>example.com/1</b>");
+    expect(callsOf(calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("never removes a Book of another Club from an ephemeral list, whatever the button says", async () => {
+    const { bot, calls, books } = await aliceAdded(1, CLUB_B);
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rm:b1", ephemeralMessageId: 57 }));
+
+    expect(books.books.map((book) => book.id)).toEqual(["b1"]);
+    expect(calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+  });
+
+  it("treats an ephemeral page edit that changes nothing as done", async () => {
+    const fixture = await aliceAdded(10);
+    fixture.bot.api.config.use(async (prev, method, payload, signal) =>
+      method === "editEphemeralMessageReplyMarkup"
+        ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          ({ ok: false, error_code: 400, description: "Bad Request: message is not modified" } as any)
+        : prev(method, payload, signal),
+    );
+    await expect(
+      fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rmp:${ALICE.id}:1`, ephemeralMessageId: 58 })),
+    ).resolves.toBeUndefined();
+    expect(callsOf(fixture.calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("keeps answering a /book_remove sent as a normal message publicly", async () => {
+    const { bot, calls } = await aliceAdded(2);
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_remove" }));
+
+    const [reply] = callsOf(calls, "sendMessage");
+    expect(reply?.payload.reply_parameters).toBeUndefined();
+    expect(reply?.payload.ephemeral_message_parameters).toBeUndefined();
+  });
+});
+
 describe("mention aliases (US-007)", () => {
   const mention = (text: string, from = ALICE) => {
     const handle = /^@\w+/.exec(text)?.[0] ?? "";
@@ -1171,6 +1270,102 @@ describe("/book_want, /book_done, /book_abandon (002 US-002)", () => {
   });
 });
 
+describe("private status keyboards (006 US-002)", () => {
+  type Keyboard = { text: string; callback_data: string }[][];
+  const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
+    ((call?.payload.reply_markup as { inline_keyboard?: Keyboard } | undefined)?.inline_keyboard ?? []);
+  const edits = (calls: ReturnType<typeof botFixture>["calls"]) => calls.filter((call) => call.method.startsWith("edit"));
+
+  /** Books 1..count in the Club, book 1 added first. */
+  async function club(count: number, clubId = CLUB_A) {
+    const fixture = botFixture();
+    for (let n = 1; n <= count; n++) {
+      await fixture.books.addIfAbsent({ clubId: toClubId(clubId), id: `s${n}`, canonicalUrl: `https://example.com/${n}`, addedBy: toMemberId(ALICE.id), addedAt: new Date(n * 1000) });
+      await fixture.books.saveMetadata(toClubId(clubId), `s${n}`, { title: `Book ${n}`, author: null, coverUrl: null, isbn: null }, "extracted");
+    }
+    return fixture;
+  }
+
+  it.each([
+    ["/book_want", "w"],
+    ["/book_reading", "r"],
+    ["/book_done", "f"],
+    ["/book_abandon", "a"],
+  ])("answers an ephemeral %s with the Book keyboard, privately", async (command, code) => {
+    const { bot, calls } = await club(2);
+    const update = messageUpdate({ chatId: CLUB_A, from: BOB, text: command, ephemeral: true });
+    await bot.handleUpdate(update);
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(calls[0]?.payload).toMatchObject({
+      chat_id: CLUB_A,
+      reply_parameters: { ephemeral_message_id: update.message?.ephemeral_message_id },
+      ephemeral_message_parameters: { receiver_user_id: BOB.id },
+    });
+    expect(keyboardOf(calls[0]).flat().map((button) => button.callback_data)).toEqual([`rd:${code}:s2`, `rd:${code}:s1`]);
+  });
+
+  it("tells only the requester to use /book_add when the Club has no Books", async () => {
+    const { bot, calls } = await club(0);
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_want", ephemeral: true }));
+
+    const [reply] = callsOf(calls, "sendMessage");
+    expect(String(reply?.payload.text)).toContain("/book_add");
+    expect(reply?.payload.ephemeral_message_parameters).toEqual({ receiver_user_id: ALICE.id });
+  });
+
+  it("sets the status from an ephemeral keyboard, announces it publicly and leaves the keyboard open", async () => {
+    const fixture = await club(2);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rd:r:s1", ephemeralMessageId: 61 }));
+
+    expect(fixture.readings.readings.map((r) => `${r.memberId}:${r.bookId}:${r.status}`)).toEqual([`${BOB.id}:s1:reading`]);
+    const [confirmation] = callsOf(fixture.calls, "sendMessage");
+    expect(confirmation?.payload).toMatchObject({ chat_id: CLUB_A, text: "📖 Bob is reading <b>Book 1</b>." });
+    expect(confirmation?.payload.reply_parameters).toBeUndefined();
+    expect(confirmation?.payload.ephemeral_message_parameters).toBeUndefined();
+    expect(keyboardOf(confirmation)).toEqual([[{ text: "Clear my status", callback_data: "rdc:s1" }]]);
+    expect(edits(fixture.calls)).toEqual([]);
+    expect(callsOf(fixture.calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("turns the page of an ephemeral keyboard by editing its buttons for the tapper only", async () => {
+    const { bot, calls } = await club(12);
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdp:r:1", ephemeralMessageId: 62 }));
+
+    expect(edits(calls).map((call) => call.method)).toEqual(["editEphemeralMessageReplyMarkup"]);
+    const [edit] = calls.filter((call) => call.method === "editEphemeralMessageReplyMarkup");
+    expect(edit?.payload).toMatchObject({ chat_id: CLUB_A, receiver_user_id: BOB.id, ephemeral_message_id: 62 });
+    expect(keyboardOf(edit).flat().map((button) => button.callback_data)).toEqual(["rd:r:s2", "rd:r:s1", "rdp:r:0"]);
+    expect(callsOf(calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("says privately that the Club has no Books when they were all removed before a page is turned", async () => {
+    const { bot, calls } = await club(0);
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdp:r:1", ephemeralMessageId: 63 }));
+
+    expect(edits(calls).map((call) => call.method)).toEqual(["editEphemeralMessageText"]);
+    expect(calls[0]?.payload).toMatchObject({ receiver_user_id: BOB.id, ephemeral_message_id: 63 });
+    expect(String(calls[0]?.payload.text)).toContain("/book_add");
+  });
+
+  it("only lists Books of the Club where the ephemeral keyboard was tapped", async () => {
+    const { bot, calls } = await club(12, CLUB_B);
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdp:r:1", ephemeralMessageId: 64 }));
+
+    expect(edits(calls).map((call) => call.method)).toEqual(["editEphemeralMessageText"]);
+    expect(calls[0]?.payload.chat_id).toBe(CLUB_A);
+  });
+
+  it("keeps showing the shared public keyboard for a status command sent as a normal message", async () => {
+    const { bot, calls } = await club(2);
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_reading" }));
+
+    const [reply] = callsOf(calls, "sendMessage");
+    expect(reply?.payload.reply_parameters).toBeUndefined();
+    expect(reply?.payload.ephemeral_message_parameters).toBeUndefined();
+  });
+});
+
 describe("Clear my status (002 US-003)", () => {
   type Keyboard = { text: string; callback_data: string }[][];
   const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
@@ -1191,29 +1386,37 @@ describe("Clear my status (002 US-003)", () => {
     expect(keyboardOf(callsOf(fixture.calls, "sendMessage")[0])).toEqual([[{ text: "Clear my status", callback_data: "rdc:b1" }]]);
   });
 
-  it("clears the tapper's Reading and confirms in the group, naming the Book", async () => {
+  it("clears the tapper's Reading and confirms only to them, as an ephemeral reply to the tap (006 US-003)", async () => {
     const fixture = await clubWithBook();
     await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rd:r:b1" }));
     fixture.calls.length = 0;
 
-    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdc:b1" }));
+    const tap = callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdc:b1" });
+    await fixture.bot.handleUpdate(tap);
 
     expect(statuses(fixture)).toEqual([]);
-    const [confirmation] = callsOf(fixture.calls, "sendMessage");
-    expect(confirmation?.payload).toMatchObject({ chat_id: CLUB_A, parse_mode: "HTML" });
-    expect(confirmation?.payload.text).toBe("↩️ Bob cleared their status on <b>Book &lt;1&gt;</b>.");
+    expect(fixture.calls.map((call) => call.method)).toEqual(["sendMessage", "answerCallbackQuery"]);
+    const [confirmation] = fixture.calls;
+    expect(confirmation?.payload).toMatchObject({
+      parse_mode: "HTML",
+      text: "↩️ You cleared your status on <b>Book &lt;1&gt;</b>.",
+      ephemeral_message_parameters: { callback_query_id: tap.callback_query?.id },
+    });
+    expect(confirmation?.payload.ephemeral_message_parameters).not.toHaveProperty("receiver_user_id");
     expect(confirmation?.payload.reply_markup).toBeUndefined();
-    expect(callsOf(fixture.calls, "answerCallbackQuery")).toHaveLength(1);
   });
 
-  it("clears only the Reading of the Member who taps, whoever's confirmation it is", async () => {
+  it("clears only the Reading of the Member who taps, whoever's confirmation it is, and confirms only to them", async () => {
     const fixture = await clubWithBook();
     await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rd:r:b1" }));
     await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rd:f:b1" }));
+    fixture.calls.length = 0;
 
-    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdc:b1" }));
+    const tap = callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rdc:b1", messageId: 4321 });
+    await fixture.bot.handleUpdate(tap);
 
     expect(statuses(fixture)).toEqual([`${ALICE.id}:b1:reading`]);
+    expect(callsOf(fixture.calls, "sendMessage")[0]?.payload.ephemeral_message_parameters).toEqual({ callback_query_id: tap.callback_query?.id });
   });
 
   it("only tells a Member without a Reading on the Book that they had none", async () => {

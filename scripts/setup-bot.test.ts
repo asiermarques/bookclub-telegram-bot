@@ -39,11 +39,11 @@ describe("setupBot", () => {
     }
   });
 
-  it("registers only /book_shelf as an ephemeral command, so only its sender sees it (003 US-001)", async () => {
+  it("registers every command but /book_add as ephemeral, so only its sender sees it (003, 006)", async () => {
     const { api, calls } = recordingApi();
     await setupBot(api, { webhookUrl: "https://bot.example.workers.dev/", webhookSecret: "s3cret" });
     const commands = calls.find((call) => call.method === "setMyCommands")?.payload.commands as { command: string; is_ephemeral?: boolean }[];
-    expect(commands.filter((c) => c.is_ephemeral === true).map((c) => c.command)).toEqual(["book_shelf"]);
+    expect(commands.filter((c) => c.is_ephemeral === true).map((c) => c.command)).toEqual(["book_remove", "book_shelf", "book_want", "book_reading", "book_done", "book_abandon"]);
   });
 
   it("returns the bot info JSON to store as the BOT_INFO secret", async () => {

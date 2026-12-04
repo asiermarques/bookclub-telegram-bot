@@ -146,16 +146,24 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
   `rdc:<bookId>` clears the tapper's status. The club always comes from the chat.
 - Edits that change nothing (Telegram's "message is not modified", e.g. a Shelf button tapped
   twice) are treated as done, for public and ephemeral messages alike.
-- **Ephemeral Shelf (003):** `book_shelf` is registered with `is_ephemeral`. An ephemeral command
-  arrives as a normal `message` update (no new `allowed_updates` entry) carrying
-  `ephemeral_message_id` (its `message_id` is 0). The bot answers with `sendMessage` +
+- **Ephemeral commands (003, 006):** every command but `book_add` is registered with
+  `is_ephemeral`. An ephemeral command arrives as a normal `message` update (no new
+  `allowed_updates` entry) carrying `ephemeral_message_id` (its `message_id` is 0). The adapter's
+  shared helpers handle both paths: `replyToCommand` answers with `sendMessage` +
   `reply_parameters.ephemeral_message_id` + `ephemeral_message_parameters.receiver_user_id` (the
-  sender). Taps on an ephemeral message (`callback_query.message.ephemeral_message_id` set) are
-  edited with `editEphemeralMessageText` (the chat, the tapper as receiver, the ephemeral id) —
-  never by `message_id`. Telegram accepts the reply only within 15 seconds of the command or tap,
-  so it is sent in the request path (the gate and a few D1 reads), never via `ctx.waitUntil`.
-  Fallback: a `/book_shelf` without `ephemeral_message_id`, and taps on public Shelf messages, get
-  the public behaviour of 005. Ephemeral delivery is not guaranteed and has no automated test
+  sender) when the id is set; `editTappedText` / `editTappedKeyboard` edit a tapped ephemeral
+  message (`callback_query.message.ephemeral_message_id` set) with `editEphemeralMessageText` /
+  `editEphemeralMessageReplyMarkup` (the chat, the tapper as receiver, the ephemeral id) — never
+  by `message_id`. A status tap on a private keyboard posts its public confirmation with a plain
+  `sendMessage` to the chat (no reply to the ephemeral message, which would have to be ephemeral
+  itself) and leaves the keyboard untouched.
+- **Ephemeral replies to callback queries (006 US-003):** the "Clear my status" confirmation is a
+  `sendMessage` with `ephemeral_message_parameters.callback_query_id` and no `receiver_user_id`,
+  shown only to the tapper; it works on public messages, then the callback query is answered.
+- Telegram accepts ephemeral replies only within 15 seconds of the command or tap, so they are
+  sent in the request path (the gate and a few D1 reads), never via `ctx.waitUntil`. Fallback: a
+  command without `ephemeral_message_id` (e.g. from Telegram Desktop), mentions, and taps on public
+  messages get the public behaviour. Ephemeral delivery is not guaranteed and has no automated test
   against real Telegram: smoke-test on current clients after each release that touches it.
 - Replies to the bot's own messages and mentions are the only plain messages the bot sees
   (privacy mode on). Mentions are parsed from message entities (`mention`, `text_mention`).

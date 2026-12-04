@@ -41,22 +41,30 @@ or a store.
 
 ### Remove a book
 - `/book_remove` — shows an inline keyboard with only the books the requesting member added in
-  this club; tapping one removes it. Only the member who added a book can remove it (group admins
-  included: no exception). There is no undo.
+  this club (8 per page); tapping one removes it. Only the member who added a book can remove it
+  (group admins included: no exception). There is no undo.
 - Removing a book also removes every reading of it in the club.
+- **Private removal (006):** `/book_remove` is an *ephemeral* command (see Interaction model): the
+  list is a message only the requester sees, its buttons edit it for them alone, and removing a
+  book turns it into "Removed … from the club." **Nothing is posted in the group**: other members
+  aren't told, and their readings of the book go with it (accepted, requisites 006 RISK-001).
 
 ### Track reading
 - `/book_want`, `/book_reading`, `/book_done`, `/book_abandon` — show an inline keyboard of the
   club's books (most recently added first, 10 per page, « Previous / Next » buttons that edit the
   keyboard). Tapping a book sets that reading status (`want_to_read`, `reading`, `finished`,
   `abandoned`) for the **member who taps**, whoever ran the command. The keyboard stays in place
-  so other members can use it, and anyone can turn its pages.
+  after a tap, so more books can be marked.
+- **Private keyboards (006):** the four status commands are *ephemeral* (see Interaction model):
+  each member opens their own keyboard, which only they see and page. On the public fallback the
+  keyboard is shared: any member can tap it or turn its pages.
 - A member has at most one reading status per book: picking a book again with another command
   replaces the status.
-- Every tap posts a short group confirmation naming the member, the book and the new status.
-  It carries a **Clear my status** button that clears the status of whoever taps it on that
-  book (leaving no reading) and posts a confirmation. A member with no status on the book only
-  gets a private toast saying so.
+- Every tap posts a short **public** group confirmation naming the member, the book and the new
+  status, from private and public keyboards alike. It carries a **Clear my status** button that
+  clears the status of whoever taps it on that book (leaving no reading) and confirms it **only to
+  that member** ("↩️ You cleared your status on …", an ephemeral reply to the tap, 006). A member
+  with no status on the book only gets a private toast saying so.
 - A club with no books gets a hint to use `/book_add`. Tapping a book that was removed since
   creates nothing and says the book no longer exists.
 - No ratings, progress, dates or notifications (requisites 002 non-goals).
@@ -124,8 +132,13 @@ or a store.
 ### Interaction model
 - Slash commands with a `book_` prefix are the primary interface and are registered with
   `setMyCommands` (group chats only) so they autocomplete. (`.` is not allowed in Telegram command names.)
-  `/book_shelf` is registered as ephemeral (see Shelf); the other commands and their
-  confirmations stay public.
+  Every command but `/book_add` is registered as **ephemeral** (003, 006): other members don't see
+  it being sent, and the bot answers with a message only the requester sees, whose buttons edit it
+  for them alone. Telegram doesn't guarantee these messages arrive, and they may disappear after a
+  while or when the app restarts; sending the command again reopens them. A command that arrives
+  as a normal message (e.g. from Telegram Desktop, as of December 2026), a mention alias, and
+  buttons on public messages already in the chat keep the public behaviour.
+  `/book_add` and its replies, and Reading status confirmations, stay public.
 - Mentions (`@<bot> add <url>`, `@<bot> remove`) are accepted as aliases when Telegram delivers
   them, but the product never depends on them. An unknown action gets the list of commands.
 - When a group is upgraded to a supergroup (new `chat_id`), the club keeps its data.

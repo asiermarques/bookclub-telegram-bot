@@ -158,6 +158,45 @@ async function editIgnoringUnchanged(edit: () => Promise<unknown>): Promise<void
   }
 }
 
+/**
+ * Replies to a Member's command. Sent as an ephemeral command, it gets an ephemeral reply only the
+ * sender receives (003, 006); Telegram accepts that reply only within 15 seconds, so it is sent in
+ * the request path. A normal command, or a mention, gets a public reply.
+ */
+async function replyToCommand(ctx: ClubMessageContext, text: string, options: Parameters<Context["reply"]>[1] = {}): Promise<void> {
+  const ephemeralId = ctx.msg.ephemeral_message_id;
+  await ctx.reply(
+    text,
+    ephemeralId === undefined
+      ? options
+      : { ...options, reply_parameters: { ephemeral_message_id: ephemeralId }, ephemeral_message_parameters: { receiver_user_id: ctx.from.id } },
+  );
+}
+
+/**
+ * Edits the text of the tapped message: an ephemeral one for the tapper, its only viewer (its
+ * message_id is 0, so only ephemeral_message_id identifies it); a public one as usual. An edit
+ * that changes nothing is done.
+ */
+async function editTappedText(ctx: CallbackContext, text: string, options: Parameters<Context["editMessageText"]>[1] = {}): Promise<void> {
+  const ephemeralId = ctx.msg?.ephemeral_message_id;
+  await editIgnoringUnchanged(() =>
+    ephemeralId === undefined
+      ? ctx.editMessageText(text, options)
+      : ctx.api.editEphemeralMessageText(ctx.chat.id, ctx.from.id, ephemeralId, text, options),
+  );
+}
+
+/** Replaces the buttons of the tapped message, like editTappedText. */
+async function editTappedKeyboard(ctx: CallbackContext, keyboard: InlineKeyboard): Promise<void> {
+  const ephemeralId = ctx.msg?.ephemeral_message_id;
+  await editIgnoringUnchanged(() =>
+    ephemeralId === undefined
+      ? ctx.editMessageReplyMarkup({ reply_markup: keyboard })
+      : ctx.api.editEphemeralMessageReplyMarkup(ctx.chat.id, ctx.from.id, ephemeralId, { reply_markup: keyboard }),
+  );
+}
+
 /** Posts the private-bot notice and leaves a group that isn't an authorized Club (004 US-003). Its data is kept. */
 async function refuseGroup(ctx: Context): Promise<void> {
   await bestEffort("posting the notice", () => ctx.reply(PRIVATE_BOT_NOTICE));
@@ -218,13 +257,14 @@ export function createBot(deps: BotDependencies): Bot {
     }
   }
 
+  /** The requester's Books as buttons that remove them (001 US-006); private on the ephemeral path (006 US-001). */
   async function offerBooksToRemove(ctx: ClubMessageContext): Promise<void> {
     const books = await useCases.listBooksAddedBy.execute({ clubId: clubOf(ctx), memberId: toMemberId(ctx.from.id) });
     if (books.length === 0) {
-      await ctx.reply(NOTHING_TO_REMOVE);
+      await replyToCommand(ctx, NOTHING_TO_REMOVE);
       return;
     }
-    await ctx.reply(REMOVE_PROMPT, { reply_markup: removeKeyboard(books, ctx.from.id, 0) });
+    await replyToCommand(ctx, REMOVE_PROMPT, { reply_markup: removeKeyboard(books, ctx.from.id, 0) });
   }
 
   /**
@@ -240,45 +280,31 @@ export function createBot(deps: BotDependencies): Bot {
 
   /**
    * `/book_shelf` lists all the Club's Books; `/book_shelf mine` only the requester's (005 US-003).
-   * Sent as an ephemeral command, it gets an ephemeral reply only the sender sees (003 US-001);
-   * Telegram accepts that reply only within 15 seconds, so it is sent in the request path.
-   * A normal command still gets the public Shelf.
+   * Private on the ephemeral path (003 US-001).
    */
   async function showShelf(ctx: ClubMessageContext, args: string): Promise<void> {
     const mine = args.trim().toLowerCase() === "mine";
     const { text, options } = await shelfFor(ctx, ctx.from, 0, mine ? toMemberId(ctx.from.id) : undefined);
-    const ephemeralId = ctx.msg.ephemeral_message_id;
-    await ctx.reply(
-      text,
-      ephemeralId === undefined
-        ? options
-        : { ...options, reply_parameters: { ephemeral_message_id: ephemeralId }, ephemeral_message_parameters: { receiver_user_id: ctx.from.id } },
-    );
+    await replyToCommand(ctx, text, options);
   }
 
-  /**
-   * Replaces the tapped Shelf message: an ephemeral one is edited for the tapper, its only viewer
-   * (003 US-001; its message_id is 0, so only ephemeral_message_id identifies it); a public one, as
-   * in 005. An edit that changes nothing is done.
-   */
+  /** Replaces the tapped Shelf message, privately when it is ephemeral (003 US-001). */
   async function editShelf(ctx: CallbackContext, { text, options }: ShelfMessage): Promise<void> {
-    const ephemeralId = ctx.msg?.ephemeral_message_id;
-    await editIgnoringUnchanged(() =>
-      ephemeralId === undefined
-        ? ctx.editMessageText(text, options)
-        : ctx.api.editEphemeralMessageText(ctx.chat.id, ctx.from.id, ephemeralId, text, options),
-    );
+    await editTappedText(ctx, text, options);
     await ctx.answerCallbackQuery();
   }
 
-  /** A Reading status command (002): a keyboard of the Club's Books, newest first, for any Member to tap. */
+  /**
+   * A Reading status command (002): a keyboard of the Club's Books, newest first. Private to the
+   * requester on the ephemeral path (006 US-002); shared, for any Member to tap, on the public one.
+   */
   async function offerBooksForStatus(ctx: ClubMessageContext, status: ReadingStatus): Promise<void> {
     const shelf = await useCases.listShelfBooks.execute({ clubId: clubOf(ctx), page: 0 });
     if (shelf.total === 0) {
-      await ctx.reply(NO_BOOKS_IN_CLUB);
+      await replyToCommand(ctx, NO_BOOKS_IN_CLUB);
       return;
     }
-    await ctx.reply(readingPrompt(status), { reply_markup: readingKeyboard(shelf, status) });
+    await replyToCommand(ctx, readingPrompt(status), { reply_markup: readingKeyboard(shelf, status) });
   }
 
   const bot = new Bot(deps.token, { botInfo: deps.botInfo });
@@ -354,7 +380,7 @@ export function createBot(deps: BotDependencies): Bot {
       return;
     }
     const books = await useCases.listBooksAddedBy.execute({ clubId: clubOf(ctx), memberId: toMemberId(ownerId) });
-    await ctx.editMessageReplyMarkup({ reply_markup: removeKeyboard(books, ownerId, Number(ctx.match[2])) });
+    await editTappedKeyboard(ctx, removeKeyboard(books, ownerId, Number(ctx.match[2])));
     await ctx.answerCallbackQuery();
   });
 
@@ -380,8 +406,9 @@ export function createBot(deps: BotDependencies): Bot {
     await editShelf(ctx, shelfMessage(shelfReadingsReply(page)));
   });
 
-  // A Reading status keyboard is shared: whoever taps a Book sets their own status (002 BR-002), and
-  // the keyboard stays for the others. Any Member can turn its pages; each tap reads the page afresh.
+  // Whoever taps a Book sets their own status (002 BR-002) and the keyboard stays: for the others on a
+  // shared public keyboard, for more taps on a private one (006 US-002). The confirmation is always
+  // posted in the group, never as a reply to the private keyboard. Each page tap reads it afresh.
   clubs.callbackQuery(READING_STATUS_DATA, async (ctx) => {
     const result = await useCases.setReadingStatus.execute({
       clubId: clubOf(ctx),
@@ -401,12 +428,16 @@ export function createBot(deps: BotDependencies): Bot {
   });
 
   // "Clear my status" on a confirmation clears the tapper's own status, whoever's confirmation it is
-  // (002 US-003). Nothing to clear is only told to the tapper, to keep the group quiet.
+  // (002 US-003). Only the tapper is told, to keep the group quiet: the confirmation is an ephemeral
+  // reply to the tap (006 US-003), sent within Telegram's 15 seconds before answering the tap.
   clubs.callbackQuery(CLEAR_READING_DATA, async (ctx) => {
     const result = await useCases.clearReadingStatus.execute({ clubId: clubOf(ctx), memberId: toMemberId(ctx.from.id), bookId: ctx.match[1] ?? "" });
     switch (result.kind) {
       case "cleared":
-        await ctx.reply(readingCleared(memberOf(ctx.from).displayName, bookLabel(result.book)), HTML);
+        await ctx.reply(readingCleared(bookLabel(result.book)), {
+          ...HTML,
+          ephemeral_message_parameters: { callback_query_id: ctx.callbackQuery.id },
+        });
         await ctx.answerCallbackQuery();
         return;
       case "no_reading":
@@ -421,11 +452,8 @@ export function createBot(deps: BotDependencies): Bot {
   clubs.callbackQuery(READING_PAGE_DATA, async (ctx) => {
     const status = statusOfCode(ctx.match[1] ?? "");
     const shelf = await useCases.listShelfBooks.execute({ clubId: clubOf(ctx), page: Number(ctx.match[2]) });
-    await editIgnoringUnchanged(() =>
-      shelf.total === 0
-        ? ctx.editMessageText(NO_BOOKS_IN_CLUB)
-        : ctx.editMessageReplyMarkup({ reply_markup: readingKeyboard(shelf, status) }),
-    );
+    if (shelf.total === 0) await editTappedText(ctx, NO_BOOKS_IN_CLUB);
+    else await editTappedKeyboard(ctx, readingKeyboard(shelf, status));
     await ctx.answerCallbackQuery();
   });
 
@@ -437,7 +465,8 @@ export function createBot(deps: BotDependencies): Bot {
     });
     switch (result.kind) {
       case "removed":
-        await ctx.editMessageText(bookRemoved(bookLabel(result.book)), HTML);
+        // On a private list (006 US-001) only the remover is told: the group gets no notice.
+        await editTappedText(ctx, bookRemoved(bookLabel(result.book)), HTML);
         await ctx.answerCallbackQuery();
         return;
       case "not_adder":

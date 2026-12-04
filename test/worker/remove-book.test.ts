@@ -26,3 +26,36 @@ describe("/book_remove through the Worker (US-006)", () => {
     expect((await booksOf(-601)).map((book) => book.canonical_url)).toEqual(["https://example.com/y"]);
   });
 });
+
+describe("private removal through the Worker (006 US-001)", () => {
+  it("lists, pages and removes privately, posting nothing in the group", async () => {
+    const telegram = stubTelegramApi();
+    await authorizeClub(-611);
+    for (let n = 1; n <= 9; n++) await sendUpdate(messageUpdate({ chatId: -611, from: ALICE, text: `/book_add https://example.com/r/${n}` }));
+    const [first] = (await booksOf(-611)).filter((book) => book.canonical_url === "https://example.com/r/1");
+    await sendUpdate(callbackQueryUpdate({ chatId: -611, from: BOB, data: `rd:r:${first?.id}` }));
+    telegram.length = 0;
+
+    const command = messageUpdate({ chatId: -611, from: ALICE, text: "/book_remove", ephemeral: true });
+    await sendUpdate(command);
+    expect(telegram.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(telegram[0]?.payload).toMatchObject({
+      chat_id: -611,
+      reply_parameters: { ephemeral_message_id: command.message?.ephemeral_message_id },
+      ephemeral_message_parameters: { receiver_user_id: ALICE.id },
+    });
+
+    await sendUpdate(callbackQueryUpdate({ chatId: -611, from: ALICE, data: `rmp:${ALICE.id}:1`, ephemeralMessageId: 4 }));
+    await sendUpdate(callbackQueryUpdate({ chatId: -611, from: ALICE, data: `rm:${first?.id}`, ephemeralMessageId: 4 }));
+
+    expect(await booksOf(-611)).toHaveLength(8);
+    expect(telegram.map((call) => call.method)).toEqual([
+      "sendMessage",
+      "editEphemeralMessageReplyMarkup",
+      "answerCallbackQuery",
+      "editEphemeralMessageText",
+      "answerCallbackQuery",
+    ]);
+    expect(telegram[3]?.payload).toMatchObject({ chat_id: -611, receiver_user_id: ALICE.id, ephemeral_message_id: 4 });
+  });
+});

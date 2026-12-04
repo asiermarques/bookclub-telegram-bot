@@ -42,16 +42,24 @@ Other cases:
 | Command | What it does |
 |---|---|
 | `/book_add <link>` | Adds a book to the club from its link. |
-| `/book_remove` | Shows the books you added; tap one to remove it. |
+| `/book_remove` | Shows the books you added, only to you; tap one to remove it. |
 | `/book_shelf` | Shows the club's shelf, only to you: its books, who is reading what, and what members finished or abandoned. `/book_shelf mine` starts with the books you added. |
-| `/book_want` | Pick a club book you want to read. |
-| `/book_reading` | Pick a club book you're reading. |
-| `/book_done` | Pick a club book you finished. |
-| `/book_abandon` | Pick a club book you abandoned. |
+| `/book_want` | Pick a club book you want to read (the picker is only shown to you). |
+| `/book_reading` | Pick a club book you're reading (the picker is only shown to you). |
+| `/book_done` | Pick a club book you finished (the picker is only shown to you). |
+| `/book_abandon` | Pick a club book you abandoned (the picker is only shown to you). |
 
 You can also mention the bot instead of using a command, when Telegram delivers the mention:
 `@<bot> add <link>` and `@<bot> remove`. Any other text after the mention gets the list of
 commands.
+
+**Only you see most commands.** Every command except `/book_add` is private: other members don't
+see you send it, and the bot answers with a message only you can see (Telegram marks it "only
+visible to you"). Its buttons edit that message for you alone, so the chat stays clean. Telegram
+may not deliver it if you're offline, and it can disappear after a while or when you restart the
+app: just send the command again. Some Telegram apps (e.g. Telegram Desktop, as of December 2026)
+send these commands as normal messages: then everyone sees them, and the bot answers in the group.
+Mentions (`@<bot> remove`) are always public.
 
 ### Add a book: `/book_add <link>`
 
@@ -82,12 +90,13 @@ Dune — Frank Herbert
 
 ### Remove a book: `/book_remove`
 
-- The bot shows a keyboard with **only the books you added** in this club, 8 per page, with
-  « Previous / Next » buttons when there are more.
-- Tap a book to remove it. There is **no undo**.
+- The bot shows **only you** a keyboard with **only the books you added** in this club, 8 per
+  page, with « Previous / Next » buttons when there are more.
+- Tap a book to remove it. There is **no undo**. The bot confirms only to you: **nobody else is
+  told**, and everyone's status on that book is removed with it.
 - Only the member who added a book can remove it. Group admins have no exception.
-- Each list belongs to the member who asked for it; other members tapping it get a message to
-  send `/book_remove` themselves.
+- If the list was posted in the group (see above), it still belongs to the member who asked for
+  it; other members tapping it get a message to send `/book_remove` themselves.
 - If you haven't added any books, the bot tells you there's nothing to remove.
 
 ### The club's shelf: `/book_shelf`
@@ -95,8 +104,11 @@ Dune — Frank Herbert
 - **Only you see it.** Other members don't see your `/book_shelf`, and the bot answers with a
   message only you can see. Paging and switching lists edit that message for you alone, so the
   chat stays clean. Telegram may not deliver it if you're offline, and it can disappear after a
-  while or when you restart the app: just send `/book_shelf` again. (On an older Telegram app that
-  sends `/book_shelf` as a normal message, the bot answers in the group as before.)
+  while or when you restart the app: just send `/book_shelf` again. Telegram marks it "only
+  visible to you", and it may also show on your other devices with that label.
+- **Send it from the mobile app.** Some Telegram apps (e.g. Telegram Desktop, as of December
+  2026) send `/book_shelf` as a normal message: then everyone sees it, and the bot answers in
+  the group as before.
 - The bot lists the club's books, **most recently added first**, 10 per page. Each book shows
   its title (a link to the book's page) and its author; a book without a title shows its link label.
 - The header says how many books there are and which page you're on. Use « Previous / Next »
@@ -115,15 +127,19 @@ Dune — Frank Herbert
 
 ### Track your reading: `/book_want`, `/book_reading`, `/book_done`, `/book_abandon`
 
-- The bot shows a keyboard with the club's books, most recently added first, 10 per page, with
-  « Previous / Next » buttons when there are more. A book without a title shows its link label.
-- Tap a book to set **your** status on it: whoever taps gets the status, not only the member who
-  sent the command. The keyboard stays, so everyone can use the same one.
-- The bot confirms in the group, for example "📖 Alice is reading **Dune — Frank Herbert**."
+- The bot shows **only you** a keyboard with the club's books, most recently added first, 10 per
+  page, with « Previous / Next » buttons when there are more. A book without a title shows its
+  link label.
+- Tap a book to set **your** status on it. The keyboard stays open, so you can mark several books
+  in a row. (If the keyboard was posted in the group, see above, whoever taps it gets the status
+  and everyone can use the same one.)
+- The bot confirms **in the group**, for example "📖 Alice is reading **Dune — Frank Herbert**.",
+  so the club still sees what you're reading.
 - You have one status per book. Picking the same book with another command replaces it (e.g.
   `/book_reading` and later `/book_done`).
 - **Took it back?** Tap **Clear my status** under any confirmation for that book: it clears
-  *your* status on it, whoever's confirmation it is. If you had none, only you are told so.
+  *your* status on it, whoever's confirmation it is, and **only you** are told ("↩️ You cleared
+  your status on …"). If you had none, only you are told so too.
 - If the club has no books, the bot suggests `/book_add`. A button for a book that was removed
   since just says the book no longer exists. Removing a book removes everyone's status on it.
 

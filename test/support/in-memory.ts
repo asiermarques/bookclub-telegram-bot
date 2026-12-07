@@ -1,3 +1,4 @@
+import type { AddBookDialogs } from "../../src/application/ports/add-book-dialogs.ts";
 import type { BookMetadataExtractor } from "../../src/application/ports/book-metadata-extractor.ts";
 import type { ClubAuthorizations } from "../../src/application/ports/club-authorizations.ts";
 import type { ClubMigration } from "../../src/application/ports/club-migration.ts";
@@ -197,6 +198,37 @@ export class InMemoryClubAuthorizations implements ClubAuthorizations, ClubMigra
     if (authorization === undefined) return;
     this.byClub.delete(from);
     if (!this.byClub.has(to)) this.byClub.set(to, authorization);
+  }
+}
+
+/** Open add-book dialogs, keyed by "clubId:memberId". */
+export class InMemoryAddBookDialogs implements AddBookDialogs, ClubMigration {
+  readonly byKey = new Map<string, Date>();
+
+  private static key(clubId: ClubId, memberId: MemberId): string {
+    return `${clubId}:${memberId}`;
+  }
+
+  async open(clubId: ClubId, memberId: MemberId, openedAt: Date): Promise<void> {
+    this.byKey.set(InMemoryAddBookDialogs.key(clubId, memberId), openedAt);
+  }
+
+  async isOpen(clubId: ClubId, memberId: MemberId): Promise<boolean> {
+    return this.byKey.has(InMemoryAddBookDialogs.key(clubId, memberId));
+  }
+
+  async close(clubId: ClubId, memberId: MemberId): Promise<void> {
+    this.byKey.delete(InMemoryAddBookDialogs.key(clubId, memberId));
+  }
+
+  async moveClub(from: ClubId, to: ClubId): Promise<void> {
+    for (const [key, openedAt] of [...this.byKey]) {
+      const [clubId, memberId] = key.split(":");
+      if (Number(clubId) !== from) continue;
+      this.byKey.delete(key);
+      const moved = InMemoryAddBookDialogs.key(to, Number(memberId) as MemberId);
+      if (!this.byKey.has(moved)) this.byKey.set(moved, openedAt);
+    }
   }
 }
 

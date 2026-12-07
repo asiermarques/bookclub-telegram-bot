@@ -2,10 +2,10 @@ import type { BotCommand } from "grammy/types";
 
 /**
  * Commands advertised in group chats (registered with `setMyCommands`). Ephemeral commands are seen
- * only by their sender and the bot, which answers privately (003 US-001, 006).
+ * only by their sender and the bot, which answers privately (003 US-001, 006, 007 US-002).
  */
 export const BOOK_COMMANDS: BotCommand[] = [
-  { command: "book_add", description: "Add a book to the club by its link" },
+  { command: "book_add", description: "Add a book to the club by its link", is_ephemeral: true },
   { command: "book_remove", description: "Remove a book you added", is_ephemeral: true },
   { command: "book_shelf", description: "List the club's books", is_ephemeral: true },
   { command: "book_want", description: "Mark a club book as one you want to read", is_ephemeral: true },

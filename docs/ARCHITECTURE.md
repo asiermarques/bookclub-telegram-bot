@@ -78,6 +78,10 @@ first; out-of-range pages are clamped to the last one). It also pages the keyboa
 Reading status commands.
 Feature 002: `SetReadingStatus` (the tapper's status on a Book of the Club, replacing any previous
 one; records the Member's name) and `ClearReadingStatus` (deletes the tapper's Reading on a Book).
+Feature 007: `OpenAddBookDialog` (a bare private `/book_add`: the bot waits for the Member's link,
+one dialog per Member and Club), `AnswerAddBookDialog` (adds the Book through `AddBook`, closing the
+dialog only when it is added; `no_dialog` when the Member has none open) and `CancelAddBookDialog`
+(closes the Member's dialog, idempotent), over the `AddBookDialogs` port.
 Feature 003: `ListShelfReadings` (one page of the Reading now or History view: the Club's
 Readings with the view's statuses, one item per Book and status with its Members, 10 per page,
 clamped like `ListShelfBooks`; `no_books` for a Club without Books).
@@ -103,7 +107,8 @@ Every repository method takes a `ClubId` as a required argument.
 ## Data model
 
 Every business table is keyed by `chat_id` (ADR 0004). `members`, `books` (migrations
-`0001`–`0003`), `club_authorizations` (`0004`) and `readings` (`0006`, `0007`) exist; the rest is still a draft.
+`0001`–`0003`), `club_authorizations` (`0004`), `readings` (`0006`, `0007`) and `add_book_dialogs`
+(`0008`) exist; the rest is still a draft.
 
 ```sql
 members         (user_id PK, display_name, updated_at)            -- identity only, never queried across clubs
@@ -125,6 +130,10 @@ readings        (chat_id, user_id, book_id, status, updated_at,   -- status: wan
                  -- covering index (chat_id, status, book_id, updated_at) serves the Shelf's Reading
                  -- views (0007): each tap reads the Club's Readings with the view's statuses (two
                  -- index scans: count and page) plus the page's Books and Members
+add_book_dialogs (chat_id, user_id, opened_at,                  -- a Member's open add-book dialog (007):
+                 PRIMARY KEY (chat_id, user_id))                   -- the bot waits for their link; deleted when a
+                 -- Book is added from it or on Cancel, moved on a supergroup upgrade. Needed because the
+                 -- answer arrives in a later webhook request and may not say which prompt it answers
 recommendations (chat_id, id, book_id, from_user_id, created_at, PRIMARY KEY (chat_id, id))
 recommendation_targets (chat_id, recommendation_id, to_user_id)
 club_books      (chat_id, book_id, set_by, set_at, closed_at NULL)
@@ -143,10 +152,11 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
   of all the club's Books, `sh:m:<memberId>:<page>` a page of one Member's, `sh:me` the
   tapper's ("My books"), `sh:r:<page>` a page of the Reading now view and `sh:h:<page>` of History. Reading status: `rd:<s>:<bookId>` sets status `<s>` (`w`ant, `r`eading,
   `f`inished, `a`bandoned) for the tapper, `rdp:<s>:<page>` pages that keyboard, and
-  `rdc:<bookId>` clears the tapper's status. The club always comes from the chat.
+  `rdc:<bookId>` clears the tapper's status. `ba:x` cancels the tapper's add-book dialog (no ids).
+  The club always comes from the chat.
 - Edits that change nothing (Telegram's "message is not modified", e.g. a Shelf button tapped
   twice) are treated as done, for public and ephemeral messages alike.
-- **Ephemeral commands (003, 006):** every command but `book_add` is registered with
+- **Ephemeral commands (003, 006, 007):** every command, `book_add` included, is registered with
   `is_ephemeral`. An ephemeral command arrives as a normal `message` update (no new
   `allowed_updates` entry) carrying `ephemeral_message_id` (its `message_id` is 0). The adapter's
   shared helpers handle both paths: `replyToCommand` answers with `sendMessage` +
@@ -156,13 +166,21 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
   `editEphemeralMessageReplyMarkup` (the chat, the tapper as receiver, the ephemeral id) — never
   by `message_id`. A status tap on a private keyboard posts its public confirmation with a plain
   `sendMessage` to the chat (no reply to the ephemeral message, which would have to be ephemeral
-  itself) and leaves the keyboard untouched.
+  itself) and leaves the keyboard untouched. A Book announcement is posted the same way (007), and
+  the "Title — Author" request replies to that announcement, since a private command has no
+  `message_id` to reply to.
+- **Answers to the add-book prompt (007 US-003):** a bare ephemeral `/book_add` opens a dialog
+  (`add_book_dialogs`) and answers with a private prompt. A text message carrying
+  `ephemeral_message_id`, from a Member with an open dialog in the Club, is taken as the answer:
+  it is matched to that dialog, never to `reply_to_message`, which Telegram may omit for replies to
+  ephemeral messages. The handler sits after the commands and mentions and before the "replies to
+  the bot" handler; an ephemeral text no handler takes is logged by structure only (never its text).
 - **Ephemeral replies to callback queries (006 US-003):** the "Clear my status" confirmation is a
   `sendMessage` with `ephemeral_message_parameters.callback_query_id` and no `receiver_user_id`,
   shown only to the tapper; it works on public messages, then the callback query is answered.
 - Telegram accepts ephemeral replies only within 15 seconds of the command or tap, so they are
   sent in the request path (the gate and a few D1 reads), never via `ctx.waitUntil`. Fallback: a
-  command without `ephemeral_message_id` (e.g. from Telegram Desktop), mentions, and taps on public
+  command without `ephemeral_message_id` (e.g. from a client that doesn't send ephemeral commands), mentions, and taps on public
   messages get the public behaviour. Ephemeral delivery is not guaranteed and has no automated test
   against real Telegram: smoke-test on current clients after each release that touches it.
 - Replies to the bot's own messages and mentions are the only plain messages the bot sees

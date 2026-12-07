@@ -1,6 +1,9 @@
 import { type Api, Bot, type Context, GrammyError, type InlineKeyboard } from "grammy";
-import type { BotFullInfo, ChatMember, User } from "grammy/types";
+import type { BotFullInfo, ChatMember, Message, User } from "grammy/types";
 import type { AddBook } from "../../../application/add-book.ts";
+import type { AnswerAddBookDialog } from "../../../application/answer-add-book-dialog.ts";
+import type { CancelAddBookDialog } from "../../../application/cancel-add-book-dialog.ts";
+import type { OpenAddBookDialog } from "../../../application/open-add-book-dialog.ts";
 import type { AuthorizeClub } from "../../../application/authorize-club.ts";
 import type { ClearReadingStatus } from "../../../application/clear-reading-status.ts";
 import type { CheckClubAuthorization } from "../../../application/check-club-authorization.ts";
@@ -17,8 +20,13 @@ import type { SetReadingStatus } from "../../../application/set-reading-status.t
 import { type Book, bookLabel } from "../../../domain/book.ts";
 import { type ClubId, type Member, type MemberId, toClubId, toMemberId } from "../../../domain/club.ts";
 import type { ReadingStatus } from "../../../domain/reading.ts";
+import { CANCEL_ADD_DATA, cancelAddKeyboard } from "./add-book-keyboard.ts";
 import {
+  ADD_CANCELLED,
+  ADD_LINK_INVALID,
+  ADD_LINK_PROMPT,
   ADD_USAGE,
+  type Announcement,
   bookAdded,
   bookAddedFetchingDetails,
   bookAddedWithoutDetails,
@@ -65,6 +73,9 @@ import {
 
 export interface BotUseCases {
   addBook: AddBook;
+  openAddBookDialog: OpenAddBookDialog;
+  answerAddBookDialog: AnswerAddBookDialog;
+  cancelAddBookDialog: CancelAddBookDialog;
   migrateClub: MigrateClub;
   authorizeClub: AuthorizeClub;
   revokeClubAuthorization: RevokeClubAuthorization;
@@ -91,10 +102,12 @@ export interface BotDependencies {
 const HTML = { parse_mode: "HTML" } as const;
 const NO_PREVIEW = { ...HTML, link_preview_options: { is_disabled: true } } as const;
 
-/** The /book_add exchange, so background work can edit the acknowledgement and address the adder. */
+/** A Book announcement shows Telegram's preview of the Book's link, also once edited (007 US-001). */
+const previewing = (url: string) => ({ ...HTML, link_preview_options: { url } });
+
+/** The /book_add exchange, so background work can edit the announcement and address the adder. */
 interface AddExchange {
   chatId: number;
-  commandMessageId: number;
   ackMessageId: number;
   adder: User;
 }
@@ -120,6 +133,11 @@ function clubOf(ctx: Context & { chat: { id: number } }): ClubId {
 function memberOf(user: User): Member {
   const displayName = [user.first_name, user.last_name].filter(Boolean).join(" ");
   return { id: toMemberId(user.id), displayName };
+}
+
+/** What the announcement of a new Book says: who added it, and its name linked to its link. */
+function announcement(adder: User, book: Book, name: string): Announcement {
+  return { adder: memberOf(adder).displayName, url: book.canonicalUrl, name };
 }
 
 /** Whether a chat member status means the bot is in the group. */
@@ -159,9 +177,10 @@ async function editIgnoringUnchanged(edit: () => Promise<unknown>): Promise<void
 }
 
 /**
- * Replies to a Member's command. Sent as an ephemeral command, it gets an ephemeral reply only the
- * sender receives (003, 006); Telegram accepts that reply only within 15 seconds, so it is sent in
- * the request path. A normal command, or a mention, gets a public reply.
+ * Replies to a Member's command, or to their answer to the add-book prompt (007). Sent as an
+ * ephemeral message, it gets an ephemeral reply only the sender receives (003, 006); Telegram accepts
+ * that reply only within 15 seconds, so it is sent in the request path. A normal command, or a
+ * mention, gets a public reply.
  */
 async function replyToCommand(ctx: ClubMessageContext, text: string, options: Parameters<Context["reply"]>[1] = {}): Promise<void> {
   const ephemeralId = ctx.msg.ephemeral_message_id;
@@ -197,6 +216,19 @@ async function editTappedKeyboard(ctx: CallbackContext, keyboard: InlineKeyboard
   );
 }
 
+/**
+ * Records how Telegram delivers an ephemeral message no handler took (requisites 007, Spike part
+ * 2): whether it says what it replies to and who received it. Never logs the text.
+ */
+function logUnhandledEphemeral(msg: Message): void {
+  if (msg.ephemeral_message_id === undefined) return;
+  console.info("Unhandled ephemeral message", {
+    ephemeral_message_id: msg.ephemeral_message_id,
+    has_reply_to_message: msg.reply_to_message !== undefined,
+    has_receiver_user: msg.receiver_user !== undefined,
+  });
+}
+
 /** Posts the private-bot notice and leaves a group that isn't an authorized Club (004 US-003). Its data is kept. */
 async function refuseGroup(ctx: Context): Promise<void> {
   await bestEffort("posting the notice", () => ctx.reply(PRIVATE_BOT_NOTICE));
@@ -213,9 +245,8 @@ export function createBot(deps: BotDependencies): Bot {
       api.editMessageText(exchange.chatId, exchange.ackMessageId, text, options);
     switch (result.kind) {
       case "extracted": {
-        const { title, author, coverUrl } = result.book;
-        const preview = coverUrl === null ? NO_PREVIEW : { ...HTML, link_preview_options: { url: coverUrl, prefer_small_media: true } };
-        await edit(bookAdded(title ?? bookLabel(result.book), author), preview);
+        const { title, author } = result.book;
+        await edit(bookAdded(announcement(exchange.adder, result.book, title ?? bookLabel(result.book)), author), previewing(result.book.canonicalUrl));
         return;
       }
       case "already_in_club":
@@ -223,11 +254,12 @@ export function createBot(deps: BotDependencies): Bot {
         return;
       case "failed": {
         const label = bookLabel(result.book);
-        await edit(bookAddedWithoutDetails(label));
-        // Ask only the adder (selective force_reply on a reply to their command) for the details.
+        await edit(bookAddedWithoutDetails(announcement(exchange.adder, result.book, label)), previewing(result.book.canonicalUrl));
+        // Ask only the adder (a mention and selective force_reply) for the details, in reply to the
+        // announcement: a private command has no message to reply to (007 US-002).
         const prompt = await api.sendMessage(exchange.chatId, detailsRequest(exchange.adder.id, memberOf(exchange.adder).displayName, label), {
           ...NO_PREVIEW,
-          reply_parameters: { message_id: exchange.commandMessageId, allow_sending_without_reply: true },
+          reply_parameters: { message_id: exchange.ackMessageId, allow_sending_without_reply: true },
           reply_markup: { force_reply: true, selective: true, input_field_placeholder: DETAILS_PLACEHOLDER },
         });
         await useCases.requestBookDetails.execute({ clubId, bookId: result.book.id, requestId: prompt.message_id });
@@ -238,23 +270,35 @@ export function createBot(deps: BotDependencies): Bot {
     }
   }
 
+  /**
+   * Announces a new Book publicly, as a new message in the group: never a reply to a private
+   * command or answer (007 US-002). Its details are read after the webhook has answered.
+   */
+  async function announceBook(ctx: ClubMessageContext, book: Book): Promise<void> {
+    const ack = await ctx.reply(bookAddedFetchingDetails(announcement(ctx.from, book, bookLabel(book))), previewing(book.canonicalUrl));
+    const exchange = { chatId: ack.chat.id, ackMessageId: ack.message_id, adder: ctx.from };
+    deps.waitUntil(completeMetadata(ctx.api, clubOf(ctx), book, exchange));
+  }
+
   async function addBook(ctx: ClubMessageContext, link: string): Promise<void> {
-    const clubId = clubOf(ctx);
-    const result = await useCases.addBook.execute({ clubId, member: memberOf(ctx.from), link });
+    const result = await useCases.addBook.execute({ clubId: clubOf(ctx), member: memberOf(ctx.from), link });
     switch (result.kind) {
       case "invalid_link":
-        await ctx.reply(ADD_USAGE);
+        await replyToCommand(ctx, ADD_USAGE);
         return;
       case "already_in_club":
-        await ctx.reply(bookAlreadyInClub(bookLabel(result.book)), HTML);
+        await replyToCommand(ctx, bookAlreadyInClub(bookLabel(result.book)), HTML);
         return;
-      case "added": {
-        const ack = await ctx.reply(bookAddedFetchingDetails(bookLabel(result.book)), NO_PREVIEW);
-        const exchange = { chatId: ack.chat.id, commandMessageId: ctx.msg.message_id, ackMessageId: ack.message_id, adder: ctx.from };
-        deps.waitUntil(completeMetadata(ctx.api, clubId, result.book, exchange));
+      case "added":
+        await announceBook(ctx, result.book);
         return;
-      }
     }
+  }
+
+  /** A bare ephemeral /book_add asks privately for the Book's link (007 US-003). */
+  async function askForLink(ctx: ClubMessageContext): Promise<void> {
+    await useCases.openAddBookDialog.execute({ clubId: clubOf(ctx), memberId: toMemberId(ctx.from.id) });
+    await replyToCommand(ctx, ADD_LINK_PROMPT, { reply_markup: cancelAddKeyboard() });
   }
 
   /** The requester's Books as buttons that remove them (001 US-006); private on the ephemeral path (006 US-001). */
@@ -347,7 +391,11 @@ export function createBot(deps: BotDependencies): Bot {
     await refuseGroup(ctx);
   });
 
-  clubs.command("book_add", (ctx) => addBook(ctx, ctx.match));
+  // Only a private command can open a dialog, whose answers are private too (007 US-003). A bare
+  // /book_add sent as a normal message gets the public usage message.
+  clubs.command("book_add", (ctx) =>
+    ctx.match.trim() === "" && ctx.msg.ephemeral_message_id !== undefined ? askForLink(ctx) : addBook(ctx, ctx.match),
+  );
 
   clubs.command("book_remove", (ctx) => offerBooksToRemove(ctx));
 
@@ -371,6 +419,35 @@ export function createBot(deps: BotDependencies): Bot {
       default:
         await ctx.reply(MENTION_HELP);
     }
+  });
+
+  // Answers to the add-book dialog (007 US-003): an ephemeral text from a Member with an open dialog
+  // in this Club. Matched to that dialog, never to reply_to_message, which Telegram may omit. Mistakes
+  // get private replies, sent within Telegram's 15 seconds; an added Book is announced publicly.
+  clubs.on("message:text", async (ctx, next) => {
+    if (ctx.msg.ephemeral_message_id === undefined) return next();
+    const result = await useCases.answerAddBookDialog.execute({ clubId: clubOf(ctx), member: memberOf(ctx.from), text: ctx.msg.text });
+    switch (result.kind) {
+      case "no_dialog":
+        return next();
+      case "invalid_link":
+        await replyToCommand(ctx, ADD_LINK_INVALID);
+        return;
+      case "already_in_club":
+        await replyToCommand(ctx, bookAlreadyInClub(bookLabel(result.book)), HTML);
+        return;
+      case "added":
+        await announceBook(ctx, result.book);
+        return;
+    }
+  });
+
+  // Cancel on the add-book prompt (007 US-004) closes the tapper's open dialog in this Club, if any,
+  // and tells only them by editing the prompt without its button.
+  clubs.callbackQuery(CANCEL_ADD_DATA, async (ctx) => {
+    await useCases.cancelAddBookDialog.execute({ clubId: clubOf(ctx), memberId: toMemberId(ctx.from.id) });
+    await editTappedText(ctx, ADD_CANCELLED);
+    await ctx.answerCallbackQuery();
   });
 
   clubs.callbackQuery(REMOVE_PAGE_DATA, async (ctx) => {
@@ -481,7 +558,10 @@ export function createBot(deps: BotDependencies): Bot {
   // Replies to the bot's own messages: with privacy mode on, these are the only plain messages we get.
   clubs.on("message:text", async (ctx) => {
     const repliedTo = ctx.msg.reply_to_message;
-    if (repliedTo?.from?.id !== ctx.me.id) return;
+    if (repliedTo?.from?.id !== ctx.me.id) {
+      logUnhandledEphemeral(ctx.msg);
+      return;
+    }
 
     const result = await useCases.completeBookMetadata.execute({
       clubId: clubOf(ctx),

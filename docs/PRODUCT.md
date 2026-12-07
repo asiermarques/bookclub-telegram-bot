@@ -25,16 +25,29 @@ or a store.
 
 ### Add a book
 - `/book_add <url>` — the link is **mandatory** (ADR 0003).
+- **Private addition (007):** `/book_add` is an *ephemeral* command (see Interaction model). A bare
+  `/book_add` opens a private dialog: a message only the member sees asks for the book's `https://`
+  link, with a **Cancel** button. The member's answer adds the book exactly as `/book_add <url>`
+  does, and closes the dialog. A member has at most one open dialog per club; a new `/book_add`
+  replaces it, and Cancel closes it privately ("Cancelled: no book added."). A bare `/book_add` sent
+  as a normal message gets the public usage message instead (no dialog).
+- Invalid links and books already in the club get a **private** answer (on the ephemeral path); in
+  the dialog, the dialog stays open for another link.
+- **Every new book is announced publicly** in the group as a new message, never as a reply to the
+  private command: "📚 Alice added *Dune* to the club", naming the member, with the title (or the
+  link-derived label) linked to the book's link and **Telegram's preview of that link**. The edits
+  below keep the same preview.
 - The bot extracts title, author, cover and ISBN from the link when possible.
 - If extraction fails, the book is still saved with its link and the bot asks the member
-  to reply with title and author.
+  to reply with title and author, in a public message that replies to the announcement and
+  mentions them.
 - Adding a link already present in the club (same canonical URL or same ISBN) does not
   create a duplicate; the bot points to the existing book. Tracking parameters (`utm_*`, `ref`,
   `fbclid`, …) and fragments are ignored when comparing links; Amazon product links are
   compared by their ASIN alone (`https://www.amazon.<tld>/dp/<ASIN>`), whatever slug, `ref`,
   affiliate tag or session parameters they carry.
-- The bot acknowledges immediately ("Fetching details…") and edits that message once the title,
-  author and cover are read (JSON-LD `schema.org/Book`, then OpenGraph). Until a book has a title
+- The bot announces the book immediately ("Fetching details…") and edits that message once the
+  title, author and cover are read (JSON-LD `schema.org/Book`, then OpenGraph). Until a book has a title
   it is shown by a label derived from its link (domain + path).
 - Only the member who added the book can complete its title (reply "Title — Author"; the author
   is optional). Replies from other members are ignored.
@@ -132,13 +145,13 @@ or a store.
 ### Interaction model
 - Slash commands with a `book_` prefix are the primary interface and are registered with
   `setMyCommands` (group chats only) so they autocomplete. (`.` is not allowed in Telegram command names.)
-  Every command but `/book_add` is registered as **ephemeral** (003, 006): other members don't see
+  Every command, `/book_add` included, is registered as **ephemeral** (003, 006, 007): other members don't see
   it being sent, and the bot answers with a message only the requester sees, whose buttons edit it
   for them alone. Telegram doesn't guarantee these messages arrive, and they may disappear after a
   while or when the app restarts; sending the command again reopens them. A command that arrives
-  as a normal message (e.g. from Telegram Desktop, as of December 2026), a mention alias, and
+  as a normal message (e.g. from a client that doesn't send ephemeral commands), a mention alias, and
   buttons on public messages already in the chat keep the public behaviour.
-  `/book_add` and its replies, and Reading status confirmations, stay public.
+  Only Book announcements, the "Title — Author" request and Reading status confirmations stay public.
 - Mentions (`@<bot> add <url>`, `@<bot> remove`) are accepted as aliases when Telegram delivers
   them, but the product never depends on them. An unknown action gets the list of commands.
 - When a group is upgraded to a supergroup (new `chat_id`), the club keeps its data.

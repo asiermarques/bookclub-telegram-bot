@@ -49,4 +49,19 @@ describe("/book_add through the Worker (US-002)", () => {
 
     expect(await booksOf(-205)).toHaveLength(1);
   });
+
+  it("answers an ephemeral /book_add's mistakes privately and announces the new Book publicly (007 US-002)", async () => {
+    const telegram = stubTelegramApi();
+    await authorizeClub(-206);
+    const bad = messageUpdate({ chatId: -206, from: ALICE, text: "/book_add the name of the wind", ephemeral: true });
+    await sendUpdate(bad);
+    await sendUpdate(messageUpdate({ chatId: -206, from: ALICE, text: "/book_add https://example.com/books/7", ephemeral: true }));
+
+    expect(await booksOf(-206)).toHaveLength(1);
+    const [usage, announcement] = telegram.filter((call) => call.method === "sendMessage");
+    expect(usage?.payload).toMatchObject({ ephemeral_message_parameters: { receiver_user_id: ALICE.id } });
+    expect(announcement?.payload).not.toHaveProperty("ephemeral_message_parameters");
+    expect(announcement?.payload).toMatchObject({ link_preview_options: { url: "https://example.com/books/7" } });
+    expect(String(announcement?.payload.text)).toContain("Alice added");
+  });
 });

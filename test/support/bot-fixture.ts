@@ -1,4 +1,7 @@
 import { AddBook } from "../../src/application/add-book.ts";
+import { AnswerAddBookDialog } from "../../src/application/answer-add-book-dialog.ts";
+import { CancelAddBookDialog } from "../../src/application/cancel-add-book-dialog.ts";
+import { OpenAddBookDialog } from "../../src/application/open-add-book-dialog.ts";
 import { FetchBookMetadata } from "../../src/application/fetch-book-metadata.ts";
 import { CompleteBookMetadata } from "../../src/application/complete-book-metadata.ts";
 import { RequestBookDetails } from "../../src/application/request-book-details.ts";
@@ -15,7 +18,7 @@ import { RevokeClubAuthorization } from "../../src/application/revoke-club-autho
 import { BotOperators } from "../../src/domain/bot-operators.ts";
 import { toClubId, toMemberId } from "../../src/domain/club.ts";
 import { createBot } from "../../src/adapters/inbound/telegram/bot.ts";
-import { FakeMetadataExtractor, fixedClock, InMemoryBookRepository, InMemoryClubAuthorizations, InMemoryMemberDirectory, InMemoryReadingRepository, sequentialIds } from "./in-memory.ts";
+import { FakeMetadataExtractor, fixedClock, InMemoryAddBookDialogs, InMemoryBookRepository, InMemoryClubAuthorizations, InMemoryMemberDirectory, InMemoryReadingRepository, sequentialIds } from "./in-memory.ts";
 import { ALICE, CLUB_A, CLUB_B, recordApiCalls, TEST_BOT_INFO } from "./telegram.ts";
 
 /**
@@ -34,17 +37,23 @@ export function botFixture({
   const authorizations = new InMemoryClubAuthorizations();
   for (const chatId of authorizedClubs) authorizations.byClub.set(toClubId(chatId), { by: toMemberId(ALICE.id), at: new Date(0) });
   const extractor = new FakeMetadataExtractor();
+  const dialogs = new InMemoryAddBookDialogs();
+  const addBook = new AddBook(books, members, fixedClock(), sequentialIds());
   const background: Promise<unknown>[] = [];
   const bot = createBot({
     token: "123:abc",
     botInfo: TEST_BOT_INFO,
     useCases: {
-      addBook: new AddBook(books, members, fixedClock(), sequentialIds()),
+      addBook,
+      openAddBookDialog: new OpenAddBookDialog(dialogs, fixedClock()),
+      answerAddBookDialog: new AnswerAddBookDialog(dialogs, addBook),
+      cancelAddBookDialog: new CancelAddBookDialog(dialogs),
       migrateClub: new MigrateClub({
         moveClub: async (from, to) => {
           await books.moveClub(from, to);
           await readings.moveClub(from, to);
           await authorizations.moveClub(from, to);
+          await dialogs.moveClub(from, to);
         },
       }),
       authorizeClub: new AuthorizeClub(authorizations, BotOperators.parse(operators), fixedClock()),
@@ -73,6 +82,7 @@ export function botFixture({
     authorizations,
     members,
     extractor,
+    dialogs,
     /** Waits for work scheduled with ctx.waitUntil (as the Workers runtime would). */
     settle: async () => {
       while (background.length > 0) await background.shift();

@@ -53,12 +53,12 @@ You can also mention the bot instead of using a command, when Telegram delivers 
 `@<bot> add <link>` and `@<bot> remove`. Any other text after the mention gets the list of
 commands.
 
-**Only you see most commands.** Every command except `/book_add` is private: other members don't
+**Only you see your commands.** Every command is private: other members don't
 see you send it, and the bot answers with a message only you can see (Telegram marks it "only
 visible to you"). Its buttons edit that message for you alone, so the chat stays clean. Telegram
 may not deliver it if you're offline, and it can disappear after a while or when you restart the
-app: just send the command again. Some Telegram apps (e.g. Telegram Desktop, as of December 2026)
-send these commands as normal messages: then everyone sees them, and the bot answers in the group.
+app: just send the command again. Older Telegram apps may send these commands as normal
+messages: then everyone sees them, and the bot answers in the group.
 Mentions (`@<bot> remove`) are always public.
 
 ### Add a book: `/book_add <link>`
@@ -67,10 +67,17 @@ Mentions (`@<bot> remove`) are always public.
 /book_add https://openlibrary.org/works/OL45804W
 ```
 
-- The link is **mandatory** and must start with `https://`. Without a valid link, the bot
-  replies with an example.
-- The bot answers right away with "Added … Fetching details…" and then edits that message with
-  the title, author and cover once it has read them from the page.
+- The link is **mandatory** and must start with `https://`.
+- **Just `/book_add`:** the bot asks you, privately, for the book's link. Send the link and the
+  book is added. Tap **Cancel** to stop without adding anything. If what you send isn't a link,
+  or the book is already in the club, only you are told, and you can send another link. (From an
+  older Telegram app that sends commands as normal messages, the bot replies with an example
+  instead.)
+- Mistakes stay between you and the bot: a bad link or a book already in the club gets an answer
+  only you see.
+- The group sees one message: "📚 Alice added Dune to the club. Fetching details…", with the
+  title linked to the book's page and Telegram's preview of that link. The bot edits it with the
+  title and author once it has read them from the page.
 - Until the title is known, the book is shown by a label made from its link (domain + path).
 - **Duplicates:** if the same book is already in the club (same link or same ISBN), the bot
   points to the existing one instead of adding it again. Tracking parameters (`utm_*`, `ref`,
@@ -84,7 +91,8 @@ reply with the title and author:
 Dune — Frank Herbert
 ```
 
-- Reply directly to the bot's request message. The author is optional (`Dune` alone works).
+- Reply directly to the bot's request message (it replies to the book's announcement and mentions
+  you). The author is optional (`Dune` alone works).
 - Only the member who added the book can complete it; replies from others are ignored.
 - If the reply isn't in the expected format, the bot shows the format again.
 
@@ -106,8 +114,8 @@ Dune — Frank Herbert
   chat stays clean. Telegram may not deliver it if you're offline, and it can disappear after a
   while or when you restart the app: just send `/book_shelf` again. Telegram marks it "only
   visible to you", and it may also show on your other devices with that label.
-- **Send it from the mobile app.** Some Telegram apps (e.g. Telegram Desktop, as of December
-  2026) send `/book_shelf` as a normal message: then everyone sees it, and the bot answers in
+- **Use an up-to-date Telegram app.** Older Telegram apps may send `/book_shelf` as a normal
+  message: then everyone sees it, and the bot answers in
   the group as before.
 - The bot lists the club's books, **most recently added first**, 10 per page. Each book shows
   its title (a link to the book's page) and its author; a book without a title shows its link label.

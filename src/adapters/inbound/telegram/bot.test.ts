@@ -66,6 +66,348 @@ describe("/book_add in a Club", () => {
   );
 });
 
+describe("Book announcement (007 US-001)", () => {
+  const DUNE = "https://example.com/dune";
+  const dunePreview = { link_preview_options: { url: DUNE } };
+  const add = (from = ALICE, text = `/book_add ${DUNE}`) => messageUpdate({ chatId: CLUB_A, from, text });
+
+  it("names the adder, links the Book's label to its link and previews that link", async () => {
+    const { bot, calls } = botFixture();
+    await bot.handleUpdate(add());
+
+    const [ack] = callsOf(calls, "sendMessage");
+    expect(ack?.payload).toMatchObject({ chat_id: CLUB_A, parse_mode: "HTML", ...dunePreview });
+    expect(ack?.payload.text).toBe(`📚 Alice added <a href="${DUNE}">example.com/dune</a> to the club. Fetching details…`);
+  });
+
+  it("links and previews the Book's canonical link, not the raw one", async () => {
+    const { bot, calls } = botFixture();
+    await bot.handleUpdate(add(ALICE, `/book_add ${DUNE}?utm_source=tg#top`));
+
+    const [ack] = callsOf(calls, "sendMessage");
+    expect(ack?.payload).toMatchObject(dunePreview);
+    expect(String(ack?.payload.text)).toContain(`<a href="${DUNE}">`);
+  });
+
+  it("keeps the adder, the linked title and the preview when the details are read", async () => {
+    const { bot, calls, extractor, settle } = botFixture();
+    extractor.pages.set(DUNE, { title: "Dune", author: "Frank Herbert", coverUrl: "https://covers.example.com/dune.jpg" });
+    await bot.handleUpdate(add());
+    await settle();
+
+    const [edit] = callsOf(calls, "editMessageText");
+    expect(edit?.payload).toMatchObject({ chat_id: CLUB_A, message_id: 5000, parse_mode: "HTML", ...dunePreview });
+    expect(edit?.payload.text).toBe(`📚 Alice added <a href="${DUNE}">Dune</a> by Frank Herbert to the club.`);
+  });
+
+  it("keeps the adder, the linked label and the preview when the details can't be read", async () => {
+    const { bot, calls, settle } = botFixture();
+    await bot.handleUpdate(add());
+    await settle();
+
+    const [edit] = callsOf(calls, "editMessageText");
+    expect(edit?.payload).toMatchObject(dunePreview);
+    expect(edit?.payload.text).toBe(`📚 Alice added <a href="${DUNE}">example.com/dune</a> to the club, but I couldn't read its details.`);
+  });
+
+  it("escapes the adder's name and the Book's title", async () => {
+    const { bot, calls, extractor, settle } = botFixture();
+    extractor.pages.set(DUNE, { title: "<b>Dune</b>" });
+    await bot.handleUpdate(add({ ...BOB, first_name: "<b>Bob</b>", last_name: "& Co" }));
+    await settle();
+
+    expect(String(callsOf(calls, "sendMessage")[0]?.payload.text)).toContain("📚 &lt;b&gt;Bob&lt;/b&gt; &amp; Co added");
+    const edited = String(callsOf(calls, "editMessageText")[0]?.payload.text);
+    expect(edited).toContain("📚 &lt;b&gt;Bob&lt;/b&gt; &amp; Co added");
+    expect(edited).toContain(">&lt;b&gt;Dune&lt;/b&gt;</a>");
+  });
+});
+
+describe("private /book_add (007 US-002)", () => {
+  const DUNE = "https://example.com/dune";
+  const ephemeralAdd = (text: string, from = ALICE) => messageUpdate({ chatId: CLUB_A, from, text, ephemeral: true });
+  const privately = (update: Update, to = ALICE) => ({
+    reply_parameters: { ephemeral_message_id: update.message?.ephemeral_message_id },
+    ephemeral_message_parameters: { receiver_user_id: to.id },
+  });
+
+  it.each(["/book_add http://example.com/books/123", "/book_add the name of the wind"])(
+    "tells only the sender how to add a Book for %j, storing nothing",
+    async (text) => {
+      const { bot, calls, books } = botFixture();
+      const update = ephemeralAdd(text);
+      await bot.handleUpdate(update);
+
+      expect(books.books).toEqual([]);
+      expect(calls.map((call) => call.method)).toEqual(["sendMessage"]);
+      expect(calls[0]?.payload).toMatchObject({ chat_id: CLUB_A, ...privately(update) });
+      expect(lastText(calls)).toContain("/book_add https://");
+    },
+  );
+
+  it("tells only the sender the Book is already in the Club", async () => {
+    const { bot, calls, books } = botFixture();
+    await bot.handleUpdate(ephemeralAdd(`/book_add ${DUNE}`, BOB));
+    calls.length = 0;
+    const update = ephemeralAdd(`/book_add ${DUNE}?utm_source=tg`);
+    await bot.handleUpdate(update);
+
+    expect(books.books).toHaveLength(1);
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(calls[0]?.payload).toMatchObject(privately(update));
+    expect(lastText(calls)).toContain("already in the club");
+  });
+
+  it("announces a new Book in the group as a new message, not as a reply to the private command", async () => {
+    const { bot, calls, books } = botFixture();
+    await bot.handleUpdate(ephemeralAdd(`/book_add ${DUNE}`));
+
+    expect(books.books).toHaveLength(1);
+    const [announcement] = callsOf(calls, "sendMessage");
+    expect(announcement?.payload).toMatchObject({ chat_id: CLUB_A, link_preview_options: { url: DUNE } });
+    expect(announcement?.payload).not.toHaveProperty("reply_parameters");
+    expect(announcement?.payload).not.toHaveProperty("ephemeral_message_parameters");
+    expect(String(announcement?.payload.text)).toContain("Alice added");
+  });
+
+  it("asks the adder for the details in reply to the announcement, and only takes their reply", async () => {
+    const { bot, calls, books, settle } = botFixture();
+    await bot.handleUpdate(ephemeralAdd("/book_add https://amazon.example.com/dp/123"));
+    await settle();
+
+    const [announcement, request] = callsOf(calls, "sendMessage");
+    expect(String(announcement?.payload.text)).toContain("Alice added");
+    expect(request?.payload).toMatchObject({
+      chat_id: CLUB_A,
+      reply_parameters: { message_id: 5000 }, // the announcement
+      reply_markup: { force_reply: true, selective: true },
+    });
+    expect(String(request?.payload.text)).toContain(`tg://user?id=${ALICE.id}`);
+
+    const replyTo = { message_id: 5001, from: TEST_BOT_INFO };
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "Wrong — Person", replyTo }));
+    expect(books.books[0]?.title).toBeNull();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "Dune — Frank Herbert", replyTo }));
+    expect(books.books[0]).toMatchObject({ title: "Dune", author: "Frank Herbert", metadataStatus: "manual" });
+  });
+});
+
+describe("private link dialog (007 US-003)", () => {
+  const DUNE = "https://example.com/dune";
+  const ephemeral = (text: string, from = ALICE, chatId = CLUB_A) => messageUpdate({ chatId, from, text, ephemeral: true });
+  const privately = (update: Update, to = ALICE) => ({
+    chat_id: CLUB_A,
+    reply_parameters: { ephemeral_message_id: update.message?.ephemeral_message_id },
+    ephemeral_message_parameters: { receiver_user_id: to.id },
+  });
+
+  /** Alice opened a dialog in CLUB_A; calls are cleared. */
+  async function openDialog() {
+    const fixture = botFixture();
+    await fixture.bot.handleUpdate(ephemeral("/book_add"));
+    fixture.calls.length = 0;
+    return fixture;
+  }
+
+  it("asks only the sender of a bare ephemeral /book_add for the Book's link", async () => {
+    const { bot, calls, books } = botFixture();
+    const update = ephemeral("/book_add");
+    await bot.handleUpdate(update);
+
+    expect(books.books).toEqual([]);
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(calls[0]?.payload).toMatchObject(privately(update));
+    expect(lastText(calls)).toContain("Send me the book's link");
+    expect(lastText(calls)).toContain("https://");
+  });
+
+  it("adds the Book from the answer, announces it publicly and closes the dialog", async () => {
+    const { bot, calls, books } = await openDialog();
+    await bot.handleUpdate(ephemeral(DUNE));
+
+    expect(books.books).toEqual([expect.objectContaining({ clubId: CLUB_A, canonicalUrl: DUNE, addedBy: ALICE.id })]);
+    const [announcement] = callsOf(calls, "sendMessage");
+    expect(announcement?.payload).toMatchObject({ chat_id: CLUB_A, link_preview_options: { url: DUNE } });
+    expect(announcement?.payload).not.toHaveProperty("ephemeral_message_parameters");
+    expect(announcement?.payload).not.toHaveProperty("reply_parameters");
+    expect(String(announcement?.payload.text)).toContain("Alice added");
+
+    calls.length = 0;
+    await bot.handleUpdate(ephemeral("https://example.com/other"));
+    expect(books.books).toHaveLength(1);
+    expect(callsOf(calls, "sendMessage")).toEqual([]);
+  });
+
+  it("tells only the Member to send an https:// link, and keeps the dialog open", async () => {
+    const { bot, calls, books } = await openDialog();
+    const answer = ephemeral("the name of the wind");
+    await bot.handleUpdate(answer);
+
+    expect(books.books).toEqual([]);
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(calls[0]?.payload).toMatchObject(privately(answer));
+    expect(lastText(calls)).toContain("https://");
+    expect(lastText(calls)).not.toContain("/book_add");
+
+    await bot.handleUpdate(ephemeral(DUNE));
+    expect(books.books).toHaveLength(1);
+  });
+
+  it("tells only the Member the Book is already in the Club, and keeps the dialog open", async () => {
+    const { bot, calls, books } = await openDialog();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: `/book_add ${DUNE}` }));
+    calls.length = 0;
+    const answer = ephemeral(DUNE);
+    await bot.handleUpdate(answer);
+
+    expect(books.books).toHaveLength(1);
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(calls[0]?.payload).toMatchObject(privately(answer));
+    expect(lastText(calls)).toContain("already in the club");
+
+    await bot.handleUpdate(ephemeral("https://example.com/other"));
+    expect(books.books).toHaveLength(2);
+  });
+
+  it("replaces an open dialog with a new one, adding a single Book", async () => {
+    const { bot, books } = await openDialog();
+    await bot.handleUpdate(ephemeral("/book_add"));
+    await bot.handleUpdate(ephemeral(DUNE));
+    await bot.handleUpdate(ephemeral("https://example.com/other"));
+    expect(books.books).toHaveLength(1);
+  });
+
+  it.each([
+    ["no dialog", async () => botFixture()],
+    ["a dialog opened only in another Club", async () => {
+      const fixture = botFixture();
+      await fixture.bot.handleUpdate(ephemeral("/book_add", ALICE, CLUB_B));
+      fixture.calls.length = 0;
+      return fixture;
+    }],
+  ])("adds nothing from a Member's ephemeral text when they have %s in the Club", async (_case, setUp) => {
+    const { bot, calls, books } = await setUp();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await bot.handleUpdate(ephemeral(DUNE));
+    info.mockRestore();
+    expect(books.books).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("only takes answers from the Member who opened the dialog", async () => {
+    const { bot, calls, books } = await openDialog();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await bot.handleUpdate(ephemeral(DUNE, BOB));
+    info.mockRestore();
+    expect(books.books).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("ignores a plain message from a Member with an open dialog", async () => {
+    const { bot, calls, books } = await openDialog();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: DUNE }));
+    expect(books.books).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("adds and announces once when Telegram delivers the answer twice", async () => {
+    const { bot, calls, books, extractor, settle } = await openDialog();
+    extractor.pages.set(DUNE, { title: "Dune" });
+    const answer = ephemeral(DUNE);
+    await bot.handleUpdate(answer);
+    await bot.handleUpdate(answer);
+    await settle();
+
+    expect(books.books).toHaveLength(1);
+    expect(callsOf(calls, "sendMessage")).toHaveLength(1);
+  });
+
+  it("keeps answering a bare /book_add sent as a normal message with the public usage message", async () => {
+    const { bot, calls } = botFixture();
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_add" }));
+    expect(calls[0]?.payload).not.toHaveProperty("ephemeral_message_parameters");
+    expect(lastText(calls)).toContain("/book_add https://");
+  });
+});
+
+describe("cancelling the link dialog (007 US-004)", () => {
+  const DUNE = "https://example.com/dune";
+  const ephemeral = (text: string, chatId = CLUB_A) => messageUpdate({ chatId, from: ALICE, text, ephemeral: true });
+  const cancelTap = (chatId = CLUB_A) => callbackQueryUpdate({ chatId, from: ALICE, data: "ba:x", ephemeralMessageId: 77 });
+
+  it("puts a single Cancel button on the private prompt", async () => {
+    const { bot, calls } = botFixture();
+    await bot.handleUpdate(ephemeral("/book_add"));
+    expect(calls[0]?.payload.reply_markup).toEqual({ inline_keyboard: [[{ text: "Cancel", callback_data: "ba:x" }]] });
+  });
+
+  it("closes the dialog and tells only the Member, editing the prompt without buttons", async () => {
+    const { bot, calls, books } = botFixture();
+    await bot.handleUpdate(ephemeral("/book_add"));
+    calls.length = 0;
+    await bot.handleUpdate(cancelTap());
+
+    expect(calls.map((call) => call.method)).toEqual(["editEphemeralMessageText", "answerCallbackQuery"]);
+    expect(calls[0]?.payload).toMatchObject({ chat_id: CLUB_A, receiver_user_id: ALICE.id, ephemeral_message_id: 77, text: "Cancelled: no book added." });
+    expect(calls[0]?.payload).not.toHaveProperty("reply_markup");
+
+    calls.length = 0;
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await bot.handleUpdate(ephemeral(DUNE));
+    info.mockRestore();
+    expect(books.books).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("only edits the prompt when there is no open dialog any more", async () => {
+    const { bot, calls, books } = botFixture();
+    await bot.handleUpdate(ephemeral("/book_add"));
+    await bot.handleUpdate(ephemeral(DUNE));
+    calls.length = 0;
+    await bot.handleUpdate(cancelTap());
+
+    expect(calls.map((call) => call.method)).toEqual(["editEphemeralMessageText", "answerCallbackQuery"]);
+    expect(books.books).toHaveLength(1);
+  });
+
+  it("never closes the Member's dialog in another Club", async () => {
+    const { bot, books } = botFixture();
+    await bot.handleUpdate(ephemeral("/book_add"));
+    await bot.handleUpdate(cancelTap(CLUB_B));
+    await bot.handleUpdate(ephemeral(DUNE));
+    expect(books.books).toHaveLength(1);
+  });
+});
+
+describe("live test support for private answers (007 US-002)", () => {
+  it("logs the structure of an ephemeral text no handler takes, never its text, and answers nothing", async () => {
+    const { bot, calls, books } = botFixture();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const update = messageUpdate({ chatId: CLUB_A, from: ALICE, text: "https://example.com/secret", ephemeral: true });
+    await bot.handleUpdate(update);
+
+    expect(calls).toEqual([]);
+    expect(books.books).toEqual([]);
+    expect(info).toHaveBeenCalledTimes(1);
+    const logged = JSON.stringify(info.mock.calls[0]);
+    expect(logged).not.toContain("secret");
+    expect(info.mock.calls[0]?.[1]).toEqual({
+      ephemeral_message_id: update.message?.ephemeral_message_id,
+      has_reply_to_message: false,
+      has_receiver_user: false,
+    });
+    info.mockRestore();
+  });
+
+  it("logs nothing for a plain group message", async () => {
+    const { bot } = botFixture();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "hello" }));
+    expect(info).not.toHaveBeenCalled();
+    info.mockRestore();
+  });
+});
+
 describe("supergroup migration", () => {
   it("moves the Club's Books to the new chat id without replying", async () => {
     const { bot, calls, books } = botFixture();
@@ -187,9 +529,9 @@ describe("metadata after /book_add", () => {
       chat_id: CLUB_A,
       message_id: 5000,
       parse_mode: "HTML",
-      link_preview_options: { url: "https://covers.example.com/dune.jpg", prefer_small_media: true },
+      link_preview_options: { url: "https://example.com/dune" },
     });
-    expect(String(edit?.payload.text)).toContain("<b>Dune</b>");
+    expect(String(edit?.payload.text)).toContain(">Dune</a>");
     expect(String(edit?.payload.text)).toContain("Frank Herbert");
   });
 
@@ -238,23 +580,22 @@ describe("metadata after /book_add", () => {
 describe("manual Book details (US-005)", () => {
   async function addUnreadableBook() {
     const fixture = botFixture();
-    const command = messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://amazon.example.com/dp/123" });
-    await fixture.bot.handleUpdate(command);
+    await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_add https://amazon.example.com/dp/123" }));
     await fixture.settle();
     const prompt = callsOf(fixture.calls, "sendMessage").at(-1);
     const promptId = 5001; // 5000 is the acknowledgement
-    return { ...fixture, command, prompt, promptId };
+    return { ...fixture, prompt, promptId };
   }
 
   const replyTo = (promptId: number, from: typeof ALICE, text: string) =>
     messageUpdate({ chatId: CLUB_A, from, text, replyTo: { message_id: promptId, from: TEST_BOT_INFO } });
 
-  it("asks the adder, in a forced reply to their command, for the title and author", async () => {
-    const { prompt, command } = await addUnreadableBook();
+  it("asks the adder, in a forced reply to the announcement (007 US-002), for the title and author", async () => {
+    const { prompt } = await addUnreadableBook();
     expect(prompt?.payload).toMatchObject({
       chat_id: CLUB_A,
       parse_mode: "HTML",
-      reply_parameters: { message_id: command.message?.message_id },
+      reply_parameters: { message_id: 5000 }, // the announcement
       reply_markup: { force_reply: true, selective: true },
     });
     expect(String(prompt?.payload.text)).toContain("Title — Author");

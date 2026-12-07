@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { toClubId, toMemberId } from "../../../domain/club.ts";
+import { D1AddBookDialogs } from "./d1-add-book-dialogs.ts";
 import { D1BookRepository } from "./d1-book-repository.ts";
 import { D1ClubAuthorizations } from "./d1-club-authorizations.ts";
 import { D1ClubMigration } from "./d1-club-migration.ts";
@@ -10,6 +11,7 @@ const books = new D1BookRepository(env.DB);
 const migration = new D1ClubMigration(env.DB);
 const authorizations = new D1ClubAuthorizations(env.DB);
 const readings = new D1ReadingRepository(env.DB);
+const dialogs = new D1AddBookDialogs(env.DB);
 
 async function readingsOf(clubId: number): Promise<string[]> {
   const { results } = await env.DB.prepare("SELECT user_id, book_id, status FROM readings WHERE chat_id = ? ORDER BY book_id, user_id")
@@ -105,5 +107,17 @@ describe("D1ClubMigration.moveClub", () => {
     await migration.moveClub(toClubId(-35), toClubId(-36));
     expect(await readingsOf(-35)).toEqual([]);
     expect(await readingsOf(-36)).toEqual(["8:b9:finished"]);
+  });
+
+  it("moves open add-book dialogs, idempotently, keeping the new Club's own (007 US-003)", async () => {
+    await dialogs.open(toClubId(-37), toMemberId(7), new Date(0));
+    await dialogs.open(toClubId(-37), toMemberId(8), new Date(0));
+    await dialogs.open(toClubId(-38), toMemberId(8), new Date(0));
+    await migration.moveClub(toClubId(-37), toClubId(-38));
+    await migration.moveClub(toClubId(-37), toClubId(-38));
+    expect(await dialogs.isOpen(toClubId(-37), toMemberId(7))).toBe(false);
+    expect(await dialogs.isOpen(toClubId(-37), toMemberId(8))).toBe(false);
+    expect(await dialogs.isOpen(toClubId(-38), toMemberId(7))).toBe(true);
+    expect(await dialogs.isOpen(toClubId(-38), toMemberId(8))).toBe(true);
   });
 });

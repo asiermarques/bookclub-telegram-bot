@@ -22,12 +22,36 @@ export const ADD_USAGE = [
   "Links must start with https://.",
 ].join("\n");
 
-export const bookAddedFetchingDetails = (label: string) => `📚 Added ${b(label)} to the club. Fetching details…`;
+/** A Book's name (title or link label) linked to its link. */
+const linked = (url: string, name: string) => `<a href="${escapeHtml(url)}">${escapeHtml(name)}</a>`;
 
-export const bookAdded = (title: string, author: string | null) =>
-  `📚 Added ${b(title)}${author === null ? "" : ` by ${escapeHtml(author)}`} to the club.`;
+/** The public announcement of a new Book (007 US-001), as `adder` added `name` at `url`. */
+export interface Announcement {
+  adder: string;
+  url: string;
+  name: string;
+}
 
-export const bookAddedWithoutDetails = (label: string) => `📚 Added ${b(label)} to the club, but I couldn't read its details.`;
+const announce = ({ adder, url, name }: Announcement, rest: string) => `📚 ${escapeHtml(adder)} added ${linked(url, name)}${rest}`;
+
+export const bookAddedFetchingDetails = (book: Announcement) => announce(book, " to the club. Fetching details…");
+
+export const bookAdded = (book: Announcement, author: string | null) =>
+  announce(book, `${author === null ? "" : ` by ${escapeHtml(author)}`} to the club.`);
+
+export const bookAddedWithoutDetails = (book: Announcement) => announce(book, " to the club, but I couldn't read its details.");
+
+/** Plain text: the private prompt of a bare ephemeral /book_add (007 US-003). */
+export const ADD_LINK_PROMPT = "📚 Send me the book's link (https://…) and I'll add it to the club.";
+
+/** Plain text: a private answer to the prompt that isn't a book link (007 US-003). */
+export const ADD_LINK_INVALID = "That isn't a book link. Send me the book's link, starting with https://.";
+
+/** The button on the add-book prompt that closes the dialog (007 US-004). */
+export const CANCEL = "Cancel";
+
+/** Plain text: the prompt once the Member tapped Cancel (007 US-004). */
+export const ADD_CANCELLED = "Cancelled: no book added.";
 
 export const bookAlreadyInClub = (label: string) => `This book is already in the club: ${b(label)}`;
 

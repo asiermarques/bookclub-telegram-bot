@@ -239,15 +239,17 @@ failing (see [Troubleshooting](#troubleshooting)).
    npx wrangler d1 execute DB --remote --command "SELECT * FROM club_authorizations"
    ```
 2. Send `/book_add <link>` with a link to a book page from a shop or catalogue that publishes
-   book data (schema.org JSON-LD or OpenGraph). The bot answers at once and, a few seconds
-   later, edits its message with the title and author.
+   book data (schema.org JSON-LD or OpenGraph). The group sees only the announcement, with the
+   link's preview; a few seconds later the bot edits it with the title and author.
 3. Send `/book_add` with a link to a page that has no book data. The bot asks you, and only
    you, to reply with `Title — Author`.
-4. Send `/book_remove` and tap the Book. It is removed.
-5. Mention the bot (`@<bot_username> add <link>`), and check that it behaves like `/book_add`.
-6. Send the bot a private message. It answers that it is private and only works in groups
+4. Send `/book_add` alone. Only you see a prompt asking for the link, with **Cancel**. Answer it
+   with a link: the group sees only the announcement. Send `/book_add` again and tap Cancel.
+5. Send `/book_remove` and tap the Book. It is removed.
+6. Mention the bot (`@<bot_username> add <link>`), and check that it behaves like `/book_add`.
+7. Send the bot a private message. It answers that it is private and only works in groups
    authorized by its operators.
-7. From an account that isn't a Bot operator, add the bot to another test group. It posts a
+8. From an account that isn't a Bot operator, add the bot to another test group. It posts a
    short "private bot" notice and leaves.
 
 **Logs** stream live with:
@@ -313,6 +315,14 @@ migration (`0007`, an index) and makes `/book_shelf` an ephemeral command: run
 `npm run db:migrate:remote`, then `npm run deploy`, then re-run `npm run bot:setup` so Telegram
 registers `/book_shelf` as ephemeral. Until then, `/book_shelf` keeps working publicly. Check it
 in a real group: send `/book_shelf` from one account and confirm another account sees nothing.
+
+**Upgrading a deployment from before private book addition (requirement 007).** The release adds
+a migration (`0008`, the `add_book_dialogs` table) and makes `/book_add` an ephemeral command: run
+`npm run db:migrate:remote`, then `npm run deploy`, then re-run `npm run bot:setup` so Telegram
+registers `/book_add` as ephemeral. Then check step 4 of "The bot works in a group" on a current
+client: if the bot never reacts to your answer to its private prompt, look in `npx wrangler tail`
+for an "Unhandled ephemeral message" line (it tells how Telegram delivered the answer, never its
+text) and report it — requisites 007, Spike part 2.
 
 **Upgrading a deployment from before Club access (requirement 004).** The release adds a
 migration, a secret and an update type:

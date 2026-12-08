@@ -30,3 +30,12 @@ npx wrangler secret put BOT_OPERATORS     # your Telegram user id (comma-separat
 WEBHOOK_URL=https://<worker>.workers.dev/ npm run bot:setup   # needs BOT_TOKEN and WEBHOOK_SECRET in the env
 npx wrangler secret put BOT_INFO          # the JSON that bot:setup printed
 ```
+
+Later releases are one local command from an up-to-date `main` (checks, migrations, deploy, bot
+setup, verification, tag and GitHub release), with production secrets in the git-ignored
+`.release.vars`:
+
+```sh
+cp .release.vars.example .release.vars    # once; fill in the production values
+npm run release 1.2.0
+```

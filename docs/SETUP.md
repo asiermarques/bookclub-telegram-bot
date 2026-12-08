@@ -291,6 +291,70 @@ stubbed Telegram API (`test/worker/`).
 
 ## Releasing a new version
 
+Releases run from your machine with one command. The repository is public, so a hosted CI
+pipeline would publish its logs; the release command keeps them local.
+
+**Once:** create the git-ignored secrets file from the template and fill it in with the
+production values (the same token and webhook secret stored in the Worker in step 5, and the
+Worker URL with `https://` and a trailing slash):
+
+```sh
+cp .release.vars.example .release.vars
+```
+
+It is deliberately not called `.dev.vars.production`: Wrangler reads `.dev.vars.<env>` files, and
+production secrets must never reach local development. The file only feeds the release command;
+secrets still reach the Worker only through `wrangler secret put`. You also need Wrangler logged
+in to the production account (`npx wrangler whoami`) and the GitHub CLI authenticated
+(`gh auth status`).
+
+**Each release**, from an up-to-date `main`, pick the next version (`MAJOR.MINOR.PATCH`) and run:
+
+```sh
+npm run release 1.2.0
+```
+
+It first checks, without changing anything, that:
+
+- the version is `MAJOR.MINOR.PATCH` and the tag `v1.2.0` doesn't exist locally or on `origin`;
+- `wrangler.toml` has the `DB` binding with a `database_id` (step 3);
+- `.release.vars` has `BOT_TOKEN`, `WEBHOOK_SECRET` and an `https://` `WEBHOOK_URL`;
+- the checkout is on `main`, has no uncommitted changes and matches `origin/main`;
+- `gh` is authenticated, and the remote D1 migrations can be listed.
+
+Then it shows the plan (commit, tag, Worker URL, pending migrations, steps) and asks once. Only
+`yes` continues; anything else changes nothing. After that it runs, in order and unattended:
+
+1. **check** — `npm run check`.
+2. **migrate** — `npx wrangler d1 migrations apply DB --remote --force` (no second prompt).
+3. **deploy** — `npx wrangler deploy`.
+4. **bot setup** — what `npm run bot:setup` does (step 6), on every release.
+5. **store BOT_INFO** — the `getMe` JSON goes to `npx wrangler secret put BOT_INFO` on stdin.
+6. **verify** — an unauthenticated `POST` gets `401`, and `getWebhookInfo` reports the Worker URL,
+   the registered `allowed_updates` and no `last_error_message` (step 7, automated).
+7. **tag** — an annotated tag `v1.2.0` on the commit shown in the plan, pushed to `origin`.
+8. **GitHub release** — `gh release create v1.2.0 --verify-tag --generate-notes`, so the release
+   page lists the commits since the previous tag.
+
+The bot token and webhook secret never appear in its output. The command does **not** do the
+manual upgrade steps some versions need (the notes below): read them before releasing.
+
+**When a step fails**, the release stops there and prints what completed, what failed and what to
+do next. It never tags or creates a GitHub release for a failed run. Re-running it with the same
+version is safe: applied migrations are skipped, and deploy, bot setup and `BOT_INFO` are
+repeatable.
+
+| Failed step | State of production | Next step |
+|---|---|---|
+| check | Untouched | Fix the checks; run the release again |
+| migrate | Not deployed; migrations before the failing one stay applied | Fix the migration; run the release again |
+| deploy | Migrations applied; previous Worker probably still live | Run the release again |
+| bot setup, store BOT_INFO, verify | **New version live** | Fix and run the release again, finish by hand (steps 6–7), or `npx wrangler rollback` |
+| tag | Live and verified, not recorded | Run the printed `git tag` / `git push` / `gh release create` commands |
+| GitHub release | Live, verified and tagged | Run the printed `gh release create` command |
+
+**By hand** (fallback, or to understand what the command does):
+
 ```sh
 npm run check               # must be green
 npm run db:migrate:remote   # only if there are new files in migrations/
@@ -301,14 +365,17 @@ Apply migrations **before** deploying, and keep them backward compatible (add co
 tables; don't rename or drop what the running version still uses). For a short time the old
 code runs against the new schema.
 
-Run `npm run bot:setup` again only when:
+When releasing by hand, run `npm run bot:setup` again (and store its output as `BOT_INFO`) when:
 
 - `src/adapters/inbound/telegram/commands.ts` changes (new or renamed commands);
-- the handled update types change (`allowed_updates` in `scripts/setup-bot.ts`);
-- the Worker URL changes.
+- the handled update types change (`ALLOWED_UPDATES` in `scripts/setup-bot.ts`);
+- the Worker URL changes;
+- you renamed the bot in @BotFather.
 
-Re-running it is harmless. If you renamed the bot in @BotFather, store its new output as
-`BOT_INFO` too.
+Re-running it is harmless; `npm run release` always does.
+
+The upgrade notes below list the commands by hand; `npm run release` covers their
+`db:migrate:remote`, `deploy` and `bot:setup` parts, but not the other steps.
 
 **Upgrading a deployment from before the private Shelf (requirement 003).** The release adds a
 migration (`0007`, an index) and makes `/book_shelf` an ephemeral command: run

@@ -8,6 +8,9 @@
 import { Api } from "grammy";
 import { BOOK_COMMANDS } from "../src/adapters/inbound/telegram/commands.ts";
 
+/** Update types the bot handles; the release verification checks Telegram reports exactly these. */
+export const ALLOWED_UPDATES = ["message", "callback_query", "my_chat_member"] as const;
+
 export interface SetupOptions {
   webhookUrl: string;
   webhookSecret: string;
@@ -16,7 +19,7 @@ export interface SetupOptions {
 export async function setupBot(api: Api, options: SetupOptions): Promise<string> {
   await api.setWebhook(options.webhookUrl, {
     secret_token: options.webhookSecret,
-    allowed_updates: ["message", "callback_query", "my_chat_member"],
+    allowed_updates: [...ALLOWED_UPDATES],
   });
   await api.setMyCommands(BOOK_COMMANDS, { scope: { type: "all_group_chats" } });
   return JSON.stringify(await api.getMe());

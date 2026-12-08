@@ -1,6 +1,6 @@
 {
   "name": "book-club-bot",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "bot:setup": "node --experimental-strip-types scripts/setup-bot.ts",
+    "release": "node --experimental-strip-types scripts/release.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",

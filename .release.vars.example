@@ -1,0 +1,9 @@
+# Production values for `npm run release` (docs/SETUP.md, "Releasing a new version").
+# Copy to `.release.vars` (git-ignored) and fill in. Never commit the copy.
+#
+# The bot token from @BotFather (the same value stored with `wrangler secret put BOT_TOKEN`)
+BOT_TOKEN=
+# The webhook secret (the same value stored with `wrangler secret put WEBHOOK_SECRET`)
+WEBHOOK_SECRET=
+# The Worker URL, with https:// and a trailing slash, e.g. https://book-club-bot.<subdomain>.workers.dev/
+WEBHOOK_URL=

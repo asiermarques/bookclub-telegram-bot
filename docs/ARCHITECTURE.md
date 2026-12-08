@@ -51,6 +51,7 @@ src/
   worker.ts             # composition root; manual wiring, no DI container
 migrations/             # D1 SQL migrations (applied in order by wrangler and by the tests)
 scripts/setup-bot.ts    # one-off: setWebhook (secret_token) + setMyCommands; prints BOT_INFO
+scripts/release.ts      # local production release: check → migrate → deploy → bot setup → BOT_INFO → verify → tag
 test/
   support/              # in-memory port doubles, grammY test harness, update builders
   worker/               # Worker-level tests: real D1 (Miniflare), Telegram API stubbed
@@ -247,7 +248,10 @@ There is no end-to-end suite against real Telegram.
 - **Untrusted content:** extracted metadata and user text are length-capped and HTML-escaped on render.
 - **SQL:** prepared statements with `.bind()` only.
 - **Secrets:** `BOT_TOKEN`, `WEBHOOK_SECRET` (and the non-sensitive `BOT_INFO` and
-  `BOT_OPERATORS`) via `wrangler secret put`; `.dev.vars` locally, git-ignored.
+  `BOT_OPERATORS`) via `wrangler secret put`; `.dev.vars` locally, git-ignored. Releases
+  (`npm run release`) run only on the maintainer's machine, because the repository is public and
+  hosted CI logs would be too; they read the token and webhook secret from the git-ignored
+  `.release.vars` and redact both from their output.
 - **Callbacks:** removal is re-checked in the use case (book in this club, tapper is the adder);
   Reading status and Recommendation buttons only act for the tapper, on a book found in this club;
   Withdraw also requires the tapper to be the recommender the button names. A button's ids alone

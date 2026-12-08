@@ -58,7 +58,7 @@ domain code, "entry" for Reading).
 - Business logic inside grammY handlers.
 - Long-running work in the webhook request path; use `ctx.waitUntil()`.
 - Non-idempotent writes (Telegram retries updates): use `UNIQUE` keys + `INSERT … ON CONFLICT`.
-- Committing secrets, `.dev.vars` or `wrangler.toml`. `wrangler.toml` is git-ignored and holds
+- Committing secrets, `.dev.vars`, `.release.vars` or `wrangler.toml`. `wrangler.toml` is git-ignored and holds
   per-deployment IDs (`database_id`); shared config goes in `wrangler.example.toml`, which the
   Worker tests use.
 
@@ -71,9 +71,21 @@ domain code, "entry" for Reading).
 - `npm run dev` — local Worker (`wrangler dev`, secrets from `.dev.vars`).
 - `npm run db:migrate:local` / `npm run db:migrate:remote` — apply D1 migrations.
 - `npm run deploy` — `wrangler deploy`.
+- `npm run release <MAJOR.MINOR.PATCH>` — full production release from a clean, synced `main`
+  (check, remote migrations, deploy, bot setup, `BOT_INFO`, verification, tag + GitHub release).
+  Reads production secrets from the git-ignored `.release.vars`. Run it locally only.
 - `npm run bot:setup` — one-off webhook + command registration. Full setup and
   deploy guide: `docs/SETUP.md`.
 
 There is no end-to-end suite against real Telegram; Worker-level tests live in `test/worker/`.
 Add new `/book_*` commands to `src/adapters/inbound/telegram/commands.ts` and new club-owned
 tables to `D1ClubMigration`.
+
+## Versioning
+
+- Every implemented feature (a `.workflow/` requirement, or any new user-facing capability) bumps
+  the minor version in `package.json`, as part of the same change:
+  `npm version minor --no-git-tag-version` (it updates `package-lock.json` too).
+- Always pass `--no-git-tag-version`: tags are created only by `npm run release`, after a
+  verified deploy. Never create `v*` tags by hand.
+- Release with the version in `package.json`: `npm run release <that version>`.

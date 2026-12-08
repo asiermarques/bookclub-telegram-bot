@@ -85,21 +85,26 @@ dialog only when it is added; `no_dialog` when the Member has none open) and `Ca
 Feature 003: `ListShelfReadings` (one page of the Reading now or History view: the Club's
 Readings with the view's statuses, one item per Book and status with its Members, 10 per page,
 clamped like `ListShelfBooks`; `no_books` for a Club without Books).
+Feature 008: `PickBookToRecommend` (the picked Book, if still in the Club, for the star picker),
+`RecommendBook` (the tapper's Recommendation of a Book of the Club with a `Rating`, 1–5 from the
+domain's `toRating`; `recommended` the first time, `rating_updated` after, records the Member's
+name) and `WithdrawRecommendation` (deletes it, only when the tapper is the recommender the button
+names). The Book keyboard is paged by `ListShelfBooks`.
 
-Planned: `RecommendBook`, `SetClubBook`, `GetClubBook`.
+Planned: `SetClubBook`, `GetClubBook`.
 
 ### Ports
 
 | Port | Purpose | Adapter |
 |---|---|---|
-| `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books; count and pages newest first (optionally one adder's); removal (with the Book's Readings, one batch) | D1 (`D1BookRepository`) |
+| `BookRepository` | Books of a club; lookup by id / canonical URL / ISBN / details request; adder's books; count and pages newest first (optionally one adder's); removal (with the Book's Readings and Recommendations, one batch) | D1 (`D1BookRepository`) |
 | `ReadingRepository` | Set a Member's status on a Book (upsert, only while the Book is in the Club, in one statement) and clear it; count and page the Club's Readings with some statuses grouped by Book and status, with the Members' current names (the Shelf's Reading views) | D1 (`D1ReadingRepository`) |
 | `MemberDirectory` | Member display names (record; look up, e.g. to name a Member's list on the Shelf) | D1 (`D1MemberDirectory`) |
 | `ClubMigration` | Move all club-owned rows to a new `chat_id`, idempotently | D1 (`D1ClubMigration`) |
 | `ClubAuthorizations` | Grant (idempotent), revoke and check a group's authorization as a Club | D1 (`D1ClubAuthorizations`) |
 | `BookMetadataExtractor` | URL → title, author, cover, ISBN (raw; normalized in the domain) | HTTP (`LinkMetadataExtractor`, guarded fetch + `HTMLRewriter`) |
 | `Clock`, `IdGenerator` | Current time; Book ids (`crypto.randomUUID`) | Composition root |
-| `RecommendationRepository` | Recommendations within a club (planned) | D1 |
+| `RecommendationRepository` | Save a Member's Recommendation of a Book with its Rating (only while the Book is in the Club; says `created` or `updated` from the write itself) and withdraw it | D1 (`D1RecommendationRepository`) |
 | `ClubBookRepository` | Active club book and its history (planned) | D1 |
 
 Every repository method takes a `ClubId` as a required argument.
@@ -107,8 +112,8 @@ Every repository method takes a `ClubId` as a required argument.
 ## Data model
 
 Every business table is keyed by `chat_id` (ADR 0004). `members`, `books` (migrations
-`0001`–`0003`), `club_authorizations` (`0004`), `readings` (`0006`, `0007`) and `add_book_dialogs`
-(`0008`) exist; the rest is still a draft.
+`0001`–`0003`), `club_authorizations` (`0004`), `readings` (`0006`, `0007`), `add_book_dialogs`
+(`0008`) and `recommendations` (`0009`) exist; the rest is still a draft.
 
 ```sql
 members         (user_id PK, display_name, updated_at)            -- identity only, never queried across clubs
@@ -134,8 +139,12 @@ add_book_dialogs (chat_id, user_id, opened_at,                  -- a Member's op
                  PRIMARY KEY (chat_id, user_id))                   -- the bot waits for their link; deleted when a
                  -- Book is added from it or on Cancel, moved on a supergroup upgrade. Needed because the
                  -- answer arrives in a later webhook request and may not say which prompt it answers
-recommendations (chat_id, id, book_id, from_user_id, created_at, PRIMARY KEY (chat_id, id))
-recommendation_targets (chat_id, recommendation_id, to_user_id)
+recommendations (chat_id, book_id, user_id, rating, created_at, updated_at,   -- rating: 1..5 (CHECK)
+                 PRIMARY KEY (chat_id, book_id, user_id))          -- one Recommendation per Member and Book (008)
+                 -- deleted with their Book (the key's prefix serves that delete), moved with it on a
+                 -- supergroup upgrade. A save is one batch: INSERT … SELECT FROM books … ON CONFLICT DO
+                 -- NOTHING, then UPDATE; whether the insert wrote a row says it is the first one, so a
+                 -- retried or concurrent tap never announces twice
 club_books      (chat_id, book_id, set_by, set_at, closed_at NULL)
                  -- partial UNIQUE (chat_id) WHERE closed_at IS NULL  → one active club book
 ```
@@ -153,6 +162,10 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
   tapper's ("My books"), `sh:r:<page>` a page of the Reading now view and `sh:h:<page>` of History. Reading status: `rd:<s>:<bookId>` sets status `<s>` (`w`ant, `r`eading,
   `f`inished, `a`bandoned) for the tapper, `rdp:<s>:<page>` pages that keyboard, and
   `rdc:<bookId>` clears the tapper's status. `ba:x` cancels the tapper's add-book dialog (no ids).
+  Recommendations (008): `rc:<bookId>` opens the star picker, `rcp:<page>` pages the Book keyboard,
+  `rcs:<bookId>:<n>` recommends with `n` stars (1–5) for the tapper, and `rcw:<memberId>:<bookId>`
+  withdraws that Member's Recommendation, only when the tapper is that Member (with the Book alone,
+  another Member's tap would withdraw their own).
   The club always comes from the chat.
 - Edits that change nothing (Telegram's "message is not modified", e.g. a Shelf button tapped
   twice) are treated as done, for public and ephemeral messages alike.
@@ -177,7 +190,12 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
   the bot" handler; an ephemeral text no handler takes is logged by structure only (never its text).
 - **Ephemeral replies to callback queries (006 US-003):** the "Clear my status" confirmation is a
   `sendMessage` with `ephemeral_message_parameters.callback_query_id` and no `receiver_user_id`,
-  shown only to the tapper; it works on public messages, then the callback query is answered.
+  shown only to the tapper; it works on public messages, then the callback query is answered. The
+  Withdraw confirmation (008) and a changed Rating tapped on a public star picker use the same reply.
+- **Recommendations (008):** the Book keyboard and star picker are one ephemeral message: picking a
+  Book edits it into the picker, and saving edits it into the private confirmation (so it can't be
+  tapped again). A first Recommendation is announced with a plain `sendMessage` to the chat, like a
+  status confirmation, carrying the Withdraw button.
 - Telegram accepts ephemeral replies only within 15 seconds of the command or tap, so they are
   sent in the request path (the gate and a few D1 reads), never via `ctx.waitUntil`. Fallback: a
   command without `ephemeral_message_id` (e.g. from a client that doesn't send ephemeral commands), mentions, and taps on public
@@ -231,8 +249,9 @@ There is no end-to-end suite against real Telegram.
 - **Secrets:** `BOT_TOKEN`, `WEBHOOK_SECRET` (and the non-sensitive `BOT_INFO` and
   `BOT_OPERATORS`) via `wrangler secret put`; `.dev.vars` locally, git-ignored.
 - **Callbacks:** removal is re-checked in the use case (book in this club, tapper is the adder);
-  Reading status buttons only act for the tapper, on a book found in this club. A button's book
-  id alone grants nothing.
+  Reading status and Recommendation buttons only act for the tapper, on a book found in this club;
+  Withdraw also requires the tapper to be the recommender the button names. A button's ids alone
+  grant nothing.
 
 ## Platform limits (Workers Free)
 

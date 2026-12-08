@@ -1,6 +1,7 @@
 /** All user-facing bot copy (English, decided for the MVP). Keep it out of the domain. */
 
 import type { ReadingStatus } from "../../../domain/reading.ts";
+import type { Rating } from "../../../domain/recommendation.ts";
 import { BOOK_COMMANDS } from "./commands.ts";
 
 export function escapeHtml(text: string): string {
@@ -231,6 +232,37 @@ export const readingCleared = (label: string) => `↩️ You cleared your status
 
 /** Plain text, a button toast (≤ 200 characters): "Clear my status" tapped by a Member without a Reading on the Book. */
 export const noReadingToClear = (label: string) => `You have no status on ${truncate(label, 150)}.`;
+
+/** Above the keyboard of the Club's Books shown by /book_recommend (008 FR-001). */
+export const RECOMMEND_PROMPT = "Which book do you recommend to the club?";
+
+/** A Rating as filled and empty stars, e.g. ★★★★☆ (008 UX requirements). */
+export const stars = (rating: Rating) => "★".repeat(rating) + "☆".repeat(5 - rating);
+
+/** HTML: the star picker for the picked Book (008 FR-002). */
+export const ratingPrompt = (label: string) => `How many stars do you give ${b(label)}?`;
+
+/** HTML: the private confirmation of a Member's first Recommendation of a Book (008 FR-003). */
+export const recommendationSaved = (label: string, rating: Rating) => `⭐ You recommended ${b(label)} ${stars(rating)} to the club.`;
+
+/** HTML: the private confirmation of a changed Rating; nothing is posted in the group (008 FR-004). */
+export const ratingChanged = (label: string, rating: Rating) => `⭐ You changed your rating of ${b(label)} to ${stars(rating)}.`;
+
+/** HTML: posted in the group for a Member's first Recommendation of a Book (008 FR-003). */
+export const recommendationAnnounced = ({ member, url, name, author }: { member: string; url: string; name: string; author: string | null }, rating: Rating) =>
+  `⭐ ${escapeHtml(member)} recommends ${linked(url, name)}${author === null ? "" : ` by ${escapeHtml(author)}`} ${stars(rating)}`;
+
+/** The button on a Recommendation announcement (008 US-002). */
+export const WITHDRAW = "Withdraw";
+
+/** HTML: shown only to the Member who withdrew their Recommendation of a Book (008 FR-005). */
+export const recommendationWithdrawn = (label: string) => `↩️ You withdrew your recommendation of ${b(label)}.`;
+
+/** Plain text, a button alert: Withdraw tapped by a Member who isn't the recommender (008 BR-003). */
+export const ONLY_RECOMMENDER_CAN_WITHDRAW = "Only the member who made this recommendation can withdraw it.";
+
+/** Plain text, a button toast (≤ 200 characters): Withdraw tapped once the Recommendation is gone. */
+export const nothingToWithdraw = (label: string) => `You have no recommendation of ${truncate(label, 150)} to withdraw.`;
 
 /** Plain text (no parse_mode): the reply to a mention the bot doesn't understand. */
 export const MENTION_HELP = ["Here's what I can do:", ...BOOK_COMMANDS.map((c) => `/${c.command} — ${c.description}`)].join("\n");

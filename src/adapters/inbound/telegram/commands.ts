@@ -12,4 +12,5 @@ export const BOOK_COMMANDS: BotCommand[] = [
   { command: "book_reading", description: "Mark a club book as one you're reading", is_ephemeral: true },
   { command: "book_done", description: "Mark a club book as one you finished", is_ephemeral: true },
   { command: "book_abandon", description: "Mark a club book as one you abandoned", is_ephemeral: true },
+  { command: "book_recommend", description: "Recommend a club book with a star rating", is_ephemeral: true },
 ];

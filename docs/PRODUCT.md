@@ -16,7 +16,8 @@ or a store.
 | **Book** | A book added to a club, identified by a canonical link. Belongs to one club; the same title in two clubs is two Books. |
 | **Reading** | A member's relationship with a book in a club, carrying a reading status. |
 | **Reading status** | One of: `want_to_read`, `reading`, `finished`, `abandoned`. |
-| **Recommendation** | A member recommending a book to the club, optionally addressed to specific members. |
+| **Recommendation** | A member recommending a book to the whole club, with a Rating. At most one per member and book. |
+| **Rating** | How many stars, a whole number from 1 to 5, a member gives a book they recommend. Always part of a Recommendation. |
 | **Club book** | The single book the club is currently reading together. At most one active per club. |
 | **Shelf** | The club's lists, opened with `/book_shelf`: its Books (all of them, or those one member added) and its Readings (who is reading or wants to read what, and who finished or abandoned what). |
 | **Bot operator** | A Telegram user, identified by user id, whom the deployment allows to authorize groups as clubs by adding the bot. Not a Telegram role: unrelated to a group's owner or admins. |
@@ -56,7 +57,7 @@ or a store.
 - `/book_remove` — shows an inline keyboard with only the books the requesting member added in
   this club (8 per page); tapping one removes it. Only the member who added a book can remove it
   (group admins included: no exception). There is no undo.
-- Removing a book also removes every reading of it in the club.
+- Removing a book also removes every reading and recommendation of it in the club.
 - **Private removal (006):** `/book_remove` is an *ephemeral* command (see Interaction model): the
   list is a message only the requester sees, its buttons edit it for them alone, and removing a
   book turns it into "Removed … from the club." **Nothing is posted in the group**: other members
@@ -80,7 +81,8 @@ or a store.
   with no status on the book only gets a private toast saying so.
 - A club with no books gets a hint to use `/book_add`. Tapping a book that was removed since
   creates nothing and says the book no longer exists.
-- No ratings, progress, dates or notifications (requisites 002 non-goals).
+- No progress, dates or notifications (requisites 002 non-goals). Ratings come with a
+  Recommendation (`/book_recommend`), not with a Reading status.
 
 ### Shelf
 - `/book_shelf` — lists the club's Books, most recently added first, 10 per page, with
@@ -116,8 +118,31 @@ or a store.
 - Planned: the current club book on the Shelf.
 
 ### Recommend
-- `/book_recommend` — recommend a club book to the whole club, optionally mentioning
-  specific members (`@member`). Recommendations are visible to the club.
+- `/book_recommend` (008) — an *ephemeral* command (see Interaction model): it opens a keyboard of
+  the club's books only the requester sees, paged like the Reading status keyboards (newest first,
+  10 per page, « Previous / Next »). Tapping a book turns it into a star picker (★☆☆☆☆ to
+  ★★★★★); tapping the stars saves the Recommendation for the **member who taps**, whoever ran the
+  command. Any club book can be recommended, whatever the member's Reading status on it.
+- A member has at most one Recommendation per book, always with a Rating of 1 to 5.
+- The **first** Recommendation of a book by a member is **announced publicly** in the group as a
+  new message: "⭐ Alice recommends *Dune* by Frank Herbert ★★★★☆", naming the member, with the
+  title (or link-derived label) linked to the book's link and its preview. The private picker turns
+  into "⭐ You recommended …".
+- Recommending a book again **replaces the Rating** and is confirmed **only to that member**;
+  nothing new is posted, so the earlier announcement keeps the old stars (accepted, requisites 008
+  RISK-001). A retried tap is a replacement too, so a Recommendation is never announced twice.
+- Every announcement carries a **Withdraw** button. Only the recommender's tap deletes the
+  Recommendation, confirmed only to them ("↩️ You withdrew your recommendation of …", an ephemeral
+  reply to the tap). Anyone else, or the recommender once it is gone, only gets a private notice;
+  no admin exception. The announcement stays in the chat, and a later Recommendation of the same
+  book is announced again.
+- On the public fallback (the command sent as a normal message), the book keyboard and star picker
+  are shared: whoever taps recommends for themselves, and a changed Rating is told only to them as
+  an ephemeral reply to the tap.
+- A club with no books gets a hint to use `/book_add`. Picking a book that was removed since saves
+  nothing and says the book no longer exists. Removing a book removes its Recommendations.
+- No written reviews, `@member` targets, or Recommendations and Ratings outside the announcement
+  (Shelf, averages, rankings) yet (requisites 008 non-goals).
 
 ### Club book
 - `/book_club` — shows the current club book.
@@ -151,7 +176,8 @@ or a store.
   while or when the app restarts; sending the command again reopens them. A command that arrives
   as a normal message (e.g. from a client that doesn't send ephemeral commands), a mention alias, and
   buttons on public messages already in the chat keep the public behaviour.
-  Only Book announcements, the "Title — Author" request and Reading status confirmations stay public.
+  Only Book announcements, the "Title — Author" request, Reading status confirmations and first
+  Recommendation announcements stay public.
 - Mentions (`@<bot> add <url>`, `@<bot> remove`) are accepted as aliases when Telegram delivers
   them, but the product never depends on them. An unknown action gets the list of commands.
 - When a group is upgraded to a supergroup (new `chat_id`), the club keeps its data.
@@ -165,7 +191,7 @@ or a store.
 - Global book catalog shared across clubs (ADR 0004).
 - Personal cross-club view in private chat (e.g. `/mybooks`) (ADR 0004).
 - Adding books by free text without a link (ADR 0003).
-- Ratings and reviews.
+- Written reviews (Ratings are part of a Recommendation since 008).
 - Club book scheduling: deadlines, reading calendars, reminders.
 - Voting or polls to choose the club book.
 
@@ -175,6 +201,5 @@ or a store.
 - **Data retention** when the bot is removed from a group, or leaves one that isn't authorized:
   delete the club's data or keep it? For now it is kept, so a Bot operator re-adding the bot
   gets the club's books back.
-- **Undo a recommendation:** who can undo one? (Book removal is decided: only the member who added it.)
 - **Duplicate books** with different links and no ISBN (e.g. Amazon vs. another store):
   accept as separate, or offer a merge?

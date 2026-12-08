@@ -10,13 +10,16 @@ import type { CheckClubAuthorization } from "../../../application/check-club-aut
 import type { CompleteBookMetadata } from "../../../application/complete-book-metadata.ts";
 import type { FetchBookMetadata } from "../../../application/fetch-book-metadata.ts";
 import type { ListBooksAddedBy } from "../../../application/list-books-added-by.ts";
-import type { ListShelfBooks } from "../../../application/list-shelf-books.ts";
+import type { ListShelfBooks, ShelfPage } from "../../../application/list-shelf-books.ts";
 import type { ListShelfReadings } from "../../../application/list-shelf-readings.ts";
 import type { MigrateClub } from "../../../application/migrate-club.ts";
+import type { PickBookToRecommend } from "../../../application/pick-book-to-recommend.ts";
+import type { RecommendBook } from "../../../application/recommend-book.ts";
 import type { RemoveBook } from "../../../application/remove-book.ts";
 import type { RequestBookDetails } from "../../../application/request-book-details.ts";
 import type { RevokeClubAuthorization } from "../../../application/revoke-club-authorization.ts";
 import type { SetReadingStatus } from "../../../application/set-reading-status.ts";
+import type { WithdrawRecommendation } from "../../../application/withdraw-recommendation.ts";
 import { type Book, bookLabel } from "../../../domain/book.ts";
 import { type ClubId, type Member, type MemberId, toClubId, toMemberId } from "../../../domain/club.ts";
 import type { ReadingStatus } from "../../../domain/reading.ts";
@@ -42,9 +45,17 @@ import {
   noReadingToClear,
   NOT_YOUR_LIST,
   NOTHING_TO_REMOVE,
+  nothingToWithdraw,
   ONLY_ADDER_CAN_REMOVE,
+  ONLY_RECOMMENDER_CAN_WITHDRAW,
   PRIVATE_BOT_NOTICE,
   PRIVATE_CHAT_NOTICE,
+  ratingChanged,
+  ratingPrompt,
+  RECOMMEND_PROMPT,
+  recommendationAnnounced,
+  recommendationSaved,
+  recommendationWithdrawn,
   readingCleared,
   readingPrompt,
   readingSet,
@@ -59,6 +70,16 @@ import {
   readingKeyboard,
   statusOfCode,
 } from "./reading-keyboard.ts";
+import {
+  RATE_BOOK_DATA,
+  ratingKeyboard,
+  ratingOfCode,
+  RECOMMEND_BOOK_DATA,
+  RECOMMEND_PAGE_DATA,
+  recommendKeyboard,
+  WITHDRAW_RECOMMENDATION_DATA,
+  withdrawKeyboard,
+} from "./recommend-keyboard.ts";
 import { REMOVE_BOOK_DATA, REMOVE_PAGE_DATA, removeKeyboard } from "./remove-keyboard.ts";
 import {
   SHELF_MEMBER_PAGE_DATA,
@@ -89,6 +110,9 @@ export interface BotUseCases {
   listShelfReadings: ListShelfReadings;
   setReadingStatus: SetReadingStatus;
   clearReadingStatus: ClearReadingStatus;
+  pickBookToRecommend: PickBookToRecommend;
+  recommendBook: RecommendBook;
+  withdrawRecommendation: WithdrawRecommendation;
 }
 
 export interface BotDependencies {
@@ -339,17 +363,29 @@ export function createBot(deps: BotDependencies): Bot {
   }
 
   /**
-   * A Reading status command (002): a keyboard of the Club's Books, newest first. Private to the
-   * requester on the ephemeral path (006 US-002); shared, for any Member to tap, on the public one.
+   * A Reading status command (002) or /book_recommend (008): a keyboard of the Club's Books, newest
+   * first. Private to the requester on the ephemeral path (006 US-002); shared, for any Member to
+   * tap, on the public one.
    */
-  async function offerBooksForStatus(ctx: ClubMessageContext, status: ReadingStatus): Promise<void> {
+  async function offerClubBooks(ctx: ClubMessageContext, prompt: string, keyboard: (shelf: ShelfPage) => InlineKeyboard): Promise<void> {
     const shelf = await useCases.listShelfBooks.execute({ clubId: clubOf(ctx), page: 0 });
     if (shelf.total === 0) {
       await replyToCommand(ctx, NO_BOOKS_IN_CLUB);
       return;
     }
-    await replyToCommand(ctx, readingPrompt(status), { reply_markup: readingKeyboard(shelf, status) });
+    await replyToCommand(ctx, prompt, { reply_markup: keyboard(shelf) });
   }
+
+  /** Turns a page of a Club Book keyboard; says so when the Club has no Books left. */
+  async function turnClubBooksPage(ctx: CallbackContext, page: number, keyboard: (shelf: ShelfPage) => InlineKeyboard): Promise<void> {
+    const shelf = await useCases.listShelfBooks.execute({ clubId: clubOf(ctx), page });
+    if (shelf.total === 0) await editTappedText(ctx, NO_BOOKS_IN_CLUB);
+    else await editTappedKeyboard(ctx, keyboard(shelf));
+    await ctx.answerCallbackQuery();
+  }
+
+  const offerBooksForStatus = (ctx: ClubMessageContext, status: ReadingStatus) =>
+    offerClubBooks(ctx, readingPrompt(status), (shelf) => readingKeyboard(shelf, status));
 
   const bot = new Bot(deps.token, { botInfo: deps.botInfo });
 
@@ -405,6 +441,8 @@ export function createBot(deps: BotDependencies): Bot {
   clubs.command("book_reading", (ctx) => offerBooksForStatus(ctx, "reading"));
   clubs.command("book_done", (ctx) => offerBooksForStatus(ctx, "finished"));
   clubs.command("book_abandon", (ctx) => offerBooksForStatus(ctx, "abandoned"));
+
+  clubs.command("book_recommend", (ctx) => offerClubBooks(ctx, RECOMMEND_PROMPT, recommendKeyboard));
 
   // Mention aliases (FR-011): "@bot add <url>", "@bot remove". Only when Telegram delivers them.
   clubs.on("message:text", async (ctx, next) => {
@@ -528,10 +566,83 @@ export function createBot(deps: BotDependencies): Bot {
 
   clubs.callbackQuery(READING_PAGE_DATA, async (ctx) => {
     const status = statusOfCode(ctx.match[1] ?? "");
-    const shelf = await useCases.listShelfBooks.execute({ clubId: clubOf(ctx), page: Number(ctx.match[2]) });
-    if (shelf.total === 0) await editTappedText(ctx, NO_BOOKS_IN_CLUB);
-    else await editTappedKeyboard(ctx, readingKeyboard(shelf, status));
+    await turnClubBooksPage(ctx, Number(ctx.match[2]), (shelf) => readingKeyboard(shelf, status));
+  });
+
+  clubs.callbackQuery(RECOMMEND_PAGE_DATA, (ctx) => turnClubBooksPage(ctx, Number(ctx.match[1]), recommendKeyboard));
+
+  // Picking a Book to recommend turns the keyboard into a star picker for it (008 FR-002).
+  clubs.callbackQuery(RECOMMEND_BOOK_DATA, async (ctx) => {
+    const result = await useCases.pickBookToRecommend.execute({ clubId: clubOf(ctx), bookId: ctx.match[1] ?? "" });
+    if (result.kind === "book_not_found") {
+      await ctx.answerCallbackQuery({ text: BOOK_NO_LONGER_EXISTS });
+      return;
+    }
+    await editTappedText(ctx, ratingPrompt(bookLabel(result.book)), { ...HTML, reply_markup: ratingKeyboard(result.book.id) });
     await ctx.answerCallbackQuery();
+  });
+
+  // Picking the stars saves the tapper's Recommendation (008 BR-003). A first one is announced in the
+  // group (FR-003); a changed Rating is told only to the tapper (FR-004). A private picker is edited
+  // into the confirmation so it can't be tapped again by mistake; a shared public one stays for the
+  // others, and its tapper gets an ephemeral reply to the tap instead.
+  clubs.callbackQuery(RATE_BOOK_DATA, async (ctx) => {
+    const result = await useCases.recommendBook.execute({
+      clubId: clubOf(ctx),
+      member: memberOf(ctx.from),
+      bookId: ctx.match[1] ?? "",
+      rating: ratingOfCode(ctx.match[2] ?? ""),
+    });
+    if (result.kind === "book_not_found") {
+      await ctx.answerCallbackQuery({ text: BOOK_NO_LONGER_EXISTS });
+      return;
+    }
+    const { book, rating } = result;
+    const isPrivate = ctx.msg?.ephemeral_message_id !== undefined;
+    if (result.kind === "recommended") {
+      if (isPrivate) await editTappedText(ctx, recommendationSaved(bookLabel(book), rating), HTML);
+      const name = book.title ?? bookLabel(book);
+      const author = book.title === null ? null : book.author;
+      await ctx.reply(recommendationAnnounced({ member: memberOf(ctx.from).displayName, url: book.canonicalUrl, name, author }, rating), {
+        ...previewing(book.canonicalUrl),
+        reply_markup: withdrawKeyboard(ctx.from.id, book.id),
+      });
+    } else if (isPrivate) {
+      await editTappedText(ctx, ratingChanged(bookLabel(book), rating), HTML);
+    } else {
+      await ctx.reply(ratingChanged(bookLabel(book), rating), { ...HTML, ephemeral_message_parameters: { callback_query_id: ctx.callbackQuery.id } });
+    }
+    await ctx.answerCallbackQuery();
+  });
+
+  // Withdraw on an announcement deletes the Recommendation it names, only for that recommender
+  // (008 US-002, BR-003). Only the tapper is told, as an ephemeral reply to the tap like "Clear my
+  // status" (006 US-003); the announcement stays in the chat (RISK-002).
+  clubs.callbackQuery(WITHDRAW_RECOMMENDATION_DATA, async (ctx) => {
+    const result = await useCases.withdrawRecommendation.execute({
+      clubId: clubOf(ctx),
+      memberId: toMemberId(ctx.from.id),
+      recommenderId: toMemberId(Number(ctx.match[1])),
+      bookId: ctx.match[2] ?? "",
+    });
+    switch (result.kind) {
+      case "withdrawn":
+        await ctx.reply(recommendationWithdrawn(bookLabel(result.book)), {
+          ...HTML,
+          ephemeral_message_parameters: { callback_query_id: ctx.callbackQuery.id },
+        });
+        await ctx.answerCallbackQuery();
+        return;
+      case "not_recommender":
+        await ctx.answerCallbackQuery({ text: ONLY_RECOMMENDER_CAN_WITHDRAW, show_alert: true });
+        return;
+      case "nothing_to_withdraw":
+        await ctx.answerCallbackQuery({ text: nothingToWithdraw(bookLabel(result.book)) });
+        return;
+      case "book_not_found":
+        await ctx.answerCallbackQuery({ text: BOOK_NO_LONGER_EXISTS });
+        return;
+    }
   });
 
   clubs.callbackQuery(REMOVE_BOOK_DATA, async (ctx) => {

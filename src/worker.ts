@@ -7,6 +7,7 @@ import { D1ClubMigration } from "./adapters/outbound/d1/d1-club-migration.ts";
 import { D1BookRepository } from "./adapters/outbound/d1/d1-book-repository.ts";
 import { D1MemberDirectory } from "./adapters/outbound/d1/d1-member-directory.ts";
 import { D1ReadingRepository } from "./adapters/outbound/d1/d1-reading-repository.ts";
+import { D1RecommendationRepository } from "./adapters/outbound/d1/d1-recommendation-repository.ts";
 import { LinkMetadataExtractor } from "./adapters/outbound/metadata/link-metadata-extractor.ts";
 import { AddBook } from "./application/add-book.ts";
 import { AnswerAddBookDialog } from "./application/answer-add-book-dialog.ts";
@@ -21,10 +22,13 @@ import { ListShelfBooks } from "./application/list-shelf-books.ts";
 import { ListShelfReadings } from "./application/list-shelf-readings.ts";
 import { MigrateClub } from "./application/migrate-club.ts";
 import { OpenAddBookDialog } from "./application/open-add-book-dialog.ts";
+import { PickBookToRecommend } from "./application/pick-book-to-recommend.ts";
+import { RecommendBook } from "./application/recommend-book.ts";
 import { RemoveBook } from "./application/remove-book.ts";
 import { RequestBookDetails } from "./application/request-book-details.ts";
 import { RevokeClubAuthorization } from "./application/revoke-club-authorization.ts";
 import { SetReadingStatus } from "./application/set-reading-status.ts";
+import { WithdrawRecommendation } from "./application/withdraw-recommendation.ts";
 import type { Clock, IdGenerator } from "./application/ports/system.ts";
 import { BotOperators } from "./domain/bot-operators.ts";
 
@@ -63,6 +67,7 @@ export default {
     const authorizations = new D1ClubAuthorizations(env.DB);
     const readings = new D1ReadingRepository(env.DB);
     const dialogs = new D1AddBookDialogs(env.DB);
+    const recommendations = new D1RecommendationRepository(env.DB);
     const addBook = new AddBook(books, members, systemClock, randomIds);
     const bot = createBot({
       token: env.BOT_TOKEN,
@@ -85,6 +90,9 @@ export default {
         listShelfReadings: new ListShelfReadings(readings, books),
         setReadingStatus: new SetReadingStatus(books, readings, members, systemClock),
         clearReadingStatus: new ClearReadingStatus(books, readings),
+        pickBookToRecommend: new PickBookToRecommend(books),
+        recommendBook: new RecommendBook(books, recommendations, members, systemClock),
+        withdrawRecommendation: new WithdrawRecommendation(books, recommendations),
       },
       waitUntil: (task) => ctx.waitUntil(task),
     });

@@ -5,12 +5,14 @@ import type { ClubMigration } from "../../src/application/ports/club-migration.t
 import type { BookRepository, NewBook } from "../../src/application/ports/book-repository.ts";
 import type { MemberDirectory } from "../../src/application/ports/member-directory.ts";
 import type { BookReadings, ReadingRepository } from "../../src/application/ports/reading-repository.ts";
+import type { RecommendationRepository } from "../../src/application/ports/recommendation-repository.ts";
 import type { Clock, IdGenerator } from "../../src/application/ports/system.ts";
 import type { RawBookMetadata } from "../../src/domain/book-metadata.ts";
 import type { BookMetadata } from "../../src/domain/book-metadata.ts";
 import type { Book, BookId, MetadataStatus } from "../../src/domain/book.ts";
 import type { ClubId, Member, MemberId } from "../../src/domain/club.ts";
 import type { Reading, ReadingStatus } from "../../src/domain/reading.ts";
+import type { Rating, Recommendation } from "../../src/domain/recommendation.ts";
 
 export class InMemoryReadingRepository implements ReadingRepository, ClubMigration {
   readings: Reading[] = [];
@@ -84,18 +86,64 @@ export class InMemoryReadingRepository implements ReadingRepository, ClubMigrati
   }
 }
 
+export class InMemoryRecommendationRepository implements RecommendationRepository, ClubMigration {
+  recommendations: Recommendation[] = [];
+  /** Whether the Club has the Book; set by the InMemoryBookRepository holding this Club's Books. */
+  bookExists: (clubId: ClubId, bookId: BookId) => boolean = () => true;
+
+  private find(clubId: ClubId, memberId: MemberId, bookId: BookId): Recommendation | undefined {
+    return this.recommendations.find((r) => r.clubId === clubId && r.memberId === memberId && r.bookId === bookId);
+  }
+
+  async recommend(clubId: ClubId, memberId: MemberId, bookId: BookId, rating: Rating, at: Date): Promise<"created" | "updated" | "book_not_found"> {
+    if (!this.bookExists(clubId, bookId)) return "book_not_found";
+    const existing = this.find(clubId, memberId, bookId);
+    if (existing) {
+      Object.assign(existing, { rating, updatedAt: at });
+      return "updated";
+    }
+    this.recommendations.push({ clubId, bookId, memberId, rating, updatedAt: at });
+    return "created";
+  }
+
+  async withdraw(clubId: ClubId, memberId: MemberId, bookId: BookId): Promise<boolean> {
+    const before = this.recommendations.length;
+    this.recommendations = this.recommendations.filter((r) => !(r.clubId === clubId && r.memberId === memberId && r.bookId === bookId));
+    return this.recommendations.length < before;
+  }
+
+  removeBook(clubId: ClubId, bookId: BookId): void {
+    this.recommendations = this.recommendations.filter((r) => !(r.clubId === clubId && r.bookId === bookId));
+  }
+
+  /** Run after the Books moved: Recommendations of Books the new Club doesn't have are dropped. */
+  async moveClub(from: ClubId, to: ClubId): Promise<void> {
+    this.recommendations = this.recommendations
+      .filter((r) => r.clubId !== from || this.bookExists(to, r.bookId))
+      .map((r) => (r.clubId === from ? { ...r, clubId: to } : r));
+  }
+}
+
 export class InMemoryBookRepository implements BookRepository, ClubMigration {
   books: Book[] = [];
 
-  /** `readings`, when given, holds the Readings of these Books: removed with their Book. */
-  constructor(private readonly readings?: InMemoryReadingRepository) {
+  /**
+   * `readings` and `recommendations`, when given, hold the Readings and Recommendations of these
+   * Books: removed with their Book.
+   */
+  constructor(
+    private readonly readings?: InMemoryReadingRepository,
+    private readonly recommendations?: InMemoryRecommendationRepository,
+  ) {
+    const bookExists = (clubId: ClubId, bookId: BookId) => this.books.some((b) => b.clubId === clubId && b.id === bookId);
     if (readings) {
-      readings.bookExists = (clubId, bookId) => this.books.some((b) => b.clubId === clubId && b.id === bookId);
+      readings.bookExists = bookExists;
       readings.bookOf = (clubId, bookId) => {
         const book = this.books.find((b) => b.clubId === clubId && b.id === bookId);
         return book ? { ...book } : null;
       };
     }
+    if (recommendations) recommendations.bookExists = bookExists;
   }
 
   async moveClub(from: ClubId, to: ClubId): Promise<void> {
@@ -174,6 +222,7 @@ export class InMemoryBookRepository implements BookRepository, ClubMigration {
     const before = this.books.length;
     this.books = this.books.filter((b) => !(b.clubId === clubId && b.id === bookId));
     this.readings?.removeBook(clubId, bookId);
+    this.recommendations?.removeBook(clubId, bookId);
     return this.books.length < before;
   }
 }

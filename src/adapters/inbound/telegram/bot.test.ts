@@ -2264,3 +2264,295 @@ describe("Shelf Reading views (003 US-002, US-003, US-004)", () => {
     });
   });
 });
+
+describe("/book_recommend (008 US-001)", () => {
+  type Keyboard = { text: string; callback_data: string }[][];
+  const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
+    ((call?.payload.reply_markup as { inline_keyboard?: Keyboard } | undefined)?.inline_keyboard ?? []);
+  const edits = (calls: ReturnType<typeof botFixture>["calls"]) => calls.filter((call) => call.method.startsWith("edit"));
+
+  /** Books 1..count in the Club, book 1 added first; book 1 is "Dune <1>" by Frank Herbert. */
+  async function club(count: number, clubId = CLUB_A) {
+    const fixture = botFixture();
+    for (let n = 1; n <= count; n++) {
+      await fixture.books.addIfAbsent({ clubId: toClubId(clubId), id: `s${n}`, canonicalUrl: `https://example.com/${n}`, addedBy: toMemberId(BOB.id), addedAt: new Date(n * 1000) });
+      const metadata = n === 1 ? { title: "Dune <1>", author: "Frank Herbert" } : { title: `Book ${n}`, author: null };
+      await fixture.books.saveMetadata(toClubId(clubId), `s${n}`, { ...metadata, coverUrl: null, isbn: null }, "extracted");
+    }
+    return fixture;
+  }
+
+  const recommendationsOf = (fixture: ReturnType<typeof botFixture>) =>
+    fixture.recommendations.recommendations.map((r) => `${r.clubId}:${r.memberId}:${r.bookId}:${r.rating}`);
+
+  it("answers an ephemeral /book_recommend with a private keyboard of the Club's Books, newest first", async () => {
+    const { bot, calls } = await club(2);
+    const update = messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_recommend", ephemeral: true });
+    await bot.handleUpdate(update);
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(calls[0]?.payload).toMatchObject({
+      chat_id: CLUB_A,
+      text: "Which book do you recommend to the club?",
+      reply_parameters: { ephemeral_message_id: update.message?.ephemeral_message_id },
+      ephemeral_message_parameters: { receiver_user_id: ALICE.id },
+    });
+    expect(keyboardOf(calls[0]).flat()).toEqual([
+      { text: "Book 2", callback_data: "rc:s2" },
+      { text: "Dune <1> — Frank Herbert", callback_data: "rc:s1" },
+    ]);
+  });
+
+  it("pages the keyboard, 10 Books per page, editing it for the tapper only", async () => {
+    const { bot, calls } = await club(12);
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_recommend", ephemeral: true }));
+    expect(keyboardOf(calls[0]).flat().at(-1)).toEqual({ text: "Next »", callback_data: "rcp:1" });
+    calls.length = 0;
+
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcp:1", ephemeralMessageId: 70 }));
+
+    expect(edits(calls).map((call) => call.method)).toEqual(["editEphemeralMessageReplyMarkup"]);
+    expect(edits(calls)[0]?.payload).toMatchObject({ chat_id: CLUB_A, receiver_user_id: ALICE.id, ephemeral_message_id: 70 });
+    expect(keyboardOf(edits(calls)[0]).flat().map((button) => button.callback_data)).toEqual(["rc:s2", "rc:s1", "rcp:0"]);
+    expect(callsOf(calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("tells only the requester to use /book_add when the Club has no Books (FR-006)", async () => {
+    const { bot, calls } = await club(0);
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_recommend", ephemeral: true }));
+
+    const [reply] = callsOf(calls, "sendMessage");
+    expect(String(reply?.payload.text)).toContain("/book_add");
+    expect(reply?.payload.ephemeral_message_parameters).toEqual({ receiver_user_id: ALICE.id });
+  });
+
+  it("turns the keyboard into a private star picker for the picked Book (FR-002)", async () => {
+    const { bot, calls } = await club(1);
+    await bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rc:s1", ephemeralMessageId: 71 }));
+
+    expect(edits(calls).map((call) => call.method)).toEqual(["editEphemeralMessageText"]);
+    expect(edits(calls)[0]?.payload).toMatchObject({
+      chat_id: CLUB_A,
+      receiver_user_id: ALICE.id,
+      ephemeral_message_id: 71,
+      parse_mode: "HTML",
+      text: "How many stars do you give <b>Dune &lt;1&gt; — Frank Herbert</b>?",
+    });
+    expect(keyboardOf(edits(calls)[0])).toEqual([
+      [{ text: "★★★★★", callback_data: "rcs:s1:5" }],
+      [{ text: "★★★★☆", callback_data: "rcs:s1:4" }],
+      [{ text: "★★★☆☆", callback_data: "rcs:s1:3" }],
+      [{ text: "★★☆☆☆", callback_data: "rcs:s1:2" }],
+      [{ text: "★☆☆☆☆", callback_data: "rcs:s1:1" }],
+    ]);
+    expect(callsOf(calls, "answerCallbackQuery")).toHaveLength(1);
+  });
+
+  it("says the Book no longer exists when a removed Book is picked, and saves nothing (FR-006)", async () => {
+    const fixture = await club(1);
+    await fixture.books.remove(toClubId(CLUB_A), "s1");
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rc:s1", ephemeralMessageId: 72 }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:s1:4", ephemeralMessageId: 72 }));
+
+    expect(fixture.calls.map((call) => call.method)).toEqual(["answerCallbackQuery", "answerCallbackQuery"]);
+    expect(fixture.calls.map((call) => call.payload.text)).toEqual(["This book no longer exists.", "This book no longer exists."]);
+    expect(recommendationsOf(fixture)).toEqual([]);
+  });
+
+  it("saves a first Recommendation, confirms it privately and announces it in the group (FR-003)", async () => {
+    const fixture = await club(1);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:s1:4", ephemeralMessageId: 73 }));
+
+    expect(recommendationsOf(fixture)).toEqual([`${CLUB_A}:${ALICE.id}:s1:4`]);
+    expect(fixture.calls.map((call) => call.method)).toEqual(["editEphemeralMessageText", "sendMessage", "answerCallbackQuery"]);
+    const [confirmation, announcement] = fixture.calls;
+    expect(confirmation?.payload).toMatchObject({
+      receiver_user_id: ALICE.id,
+      ephemeral_message_id: 73,
+      text: "⭐ You recommended <b>Dune &lt;1&gt; — Frank Herbert</b> ★★★★☆ to the club.",
+    });
+    expect(confirmation?.payload.reply_markup).toBeUndefined();
+    expect(announcement?.payload).toMatchObject({
+      chat_id: CLUB_A,
+      parse_mode: "HTML",
+      text: '⭐ Alice recommends <a href="https://example.com/1">Dune &lt;1&gt;</a> by Frank Herbert ★★★★☆',
+    });
+    expect(announcement?.payload.reply_parameters).toBeUndefined();
+    expect(announcement?.payload.ephemeral_message_parameters).toBeUndefined();
+  });
+
+  it("names a Book without a title by its link label in the announcement", async () => {
+    const fixture = botFixture();
+    await fixture.books.addIfAbsent({ clubId: toClubId(CLUB_A), id: "u1", canonicalUrl: "https://example.com/books/42", addedBy: toMemberId(BOB.id), addedAt: new Date(0) });
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:u1:5", ephemeralMessageId: 74 }));
+
+    expect(callsOf(fixture.calls, "sendMessage")[0]?.payload.text).toBe('⭐ Alice recommends <a href="https://example.com/books/42">example.com/books/42</a> ★★★★★');
+  });
+
+  it("replaces the Rating of a repeat Recommendation and confirms only to the Member: nothing is posted (FR-004)", async () => {
+    const fixture = await club(1);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:s1:4", ephemeralMessageId: 75 }));
+    fixture.calls.length = 0;
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:s1:2", ephemeralMessageId: 76 }));
+
+    expect(recommendationsOf(fixture)).toEqual([`${CLUB_A}:${ALICE.id}:s1:2`]);
+    expect(fixture.calls.map((call) => call.method)).toEqual(["editEphemeralMessageText", "answerCallbackQuery"]);
+    expect(fixture.calls[0]?.payload).toMatchObject({
+      receiver_user_id: ALICE.id,
+      ephemeral_message_id: 76,
+      text: "⭐ You changed your rating of <b>Dune &lt;1&gt; — Frank Herbert</b> to ★★☆☆☆.",
+    });
+  });
+
+  it("announces once when the same star tap is delivered twice (EDGE-001)", async () => {
+    const fixture = await club(1);
+    const tap = callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:s1:4", ephemeralMessageId: 77 });
+    await fixture.bot.handleUpdate(tap);
+    await fixture.bot.handleUpdate(tap);
+
+    expect(recommendationsOf(fixture)).toEqual([`${CLUB_A}:${ALICE.id}:s1:4`]);
+    expect(callsOf(fixture.calls, "sendMessage")).toHaveLength(1);
+  });
+
+  it("saves nothing for a Rating outside 1–5 or a Book of another Club (BR-002, ADR 0004)", async () => {
+    const fixture = await club(1, CLUB_B);
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:s1:4", ephemeralMessageId: 78 }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_B, from: ALICE, data: "rcs:s1:6", ephemeralMessageId: 78 }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_B, from: ALICE, data: "rcs:s1:0", ephemeralMessageId: 78 }));
+
+    expect(recommendationsOf(fixture)).toEqual([]);
+    expect(callsOf(fixture.calls, "sendMessage")).toEqual([]);
+  });
+
+  describe("public fallback", () => {
+    it("shows a shared public keyboard for /book_recommend sent as a normal message", async () => {
+      const { bot, calls } = await club(1);
+      await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_recommend" }));
+
+      const [reply] = callsOf(calls, "sendMessage");
+      expect(reply?.payload.ephemeral_message_parameters).toBeUndefined();
+      expect(keyboardOf(reply).flat().map((button) => button.callback_data)).toEqual(["rc:s1"]);
+    });
+
+    it("leaves a public star picker for the others: a first Recommendation is only announced", async () => {
+      const fixture = await club(1);
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rcs:s1:3", messageId: 4100 }));
+
+      expect(recommendationsOf(fixture)).toEqual([`${CLUB_A}:${BOB.id}:s1:3`]);
+      expect(fixture.calls.map((call) => call.method)).toEqual(["sendMessage", "answerCallbackQuery"]);
+      expect(String(fixture.calls[0]?.payload.text)).toContain("Bob recommends");
+    });
+
+    it("confirms a changed Rating only to the tapper, as an ephemeral reply to the tap (FR-004)", async () => {
+      const fixture = await club(1);
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rcs:s1:3", messageId: 4100 }));
+      fixture.calls.length = 0;
+
+      const tap = callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rcs:s1:5", messageId: 4100 });
+      await fixture.bot.handleUpdate(tap);
+
+      expect(fixture.calls.map((call) => call.method)).toEqual(["sendMessage", "answerCallbackQuery"]);
+      expect(fixture.calls[0]?.payload).toMatchObject({
+        text: "⭐ You changed your rating of <b>Dune &lt;1&gt; — Frank Herbert</b> to ★★★★★.",
+        ephemeral_message_parameters: { callback_query_id: tap.callback_query?.id },
+      });
+    });
+  });
+});
+
+describe("Withdraw a Recommendation (008 US-002)", () => {
+  type Keyboard = { text: string; callback_data: string }[][];
+  const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
+    ((call?.payload.reply_markup as { inline_keyboard?: Keyboard } | undefined)?.inline_keyboard ?? []);
+
+  async function clubWithBook() {
+    const fixture = botFixture();
+    await fixture.books.addIfAbsent({ clubId: toClubId(CLUB_A), id: "b1", canonicalUrl: "https://example.com/1", addedBy: toMemberId(BOB.id), addedAt: new Date(0) });
+    await fixture.books.saveMetadata(toClubId(CLUB_A), "b1", { title: "Dune <1>", author: null, coverUrl: null, isbn: null }, "extracted");
+    return fixture;
+  }
+
+  const recommendationsOf = (fixture: ReturnType<typeof botFixture>) =>
+    fixture.recommendations.recommendations.map((r) => `${r.memberId}:${r.bookId}:${r.rating}`);
+
+  it("puts a Withdraw button naming the recommender on every announcement", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:b1:4", ephemeralMessageId: 80 }));
+    expect(keyboardOf(callsOf(fixture.calls, "sendMessage")[0])).toEqual([[{ text: "Withdraw", callback_data: `rcw:${ALICE.id}:b1` }]]);
+  });
+
+  it("deletes the recommender's Recommendation and tells only them, as an ephemeral reply to the tap", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:b1:4", ephemeralMessageId: 81 }));
+    fixture.calls.length = 0;
+
+    const tap = callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rcw:${ALICE.id}:b1`, messageId: 4200 });
+    await fixture.bot.handleUpdate(tap);
+
+    expect(recommendationsOf(fixture)).toEqual([]);
+    expect(fixture.calls.map((call) => call.method)).toEqual(["sendMessage", "answerCallbackQuery"]);
+    expect(fixture.calls[0]?.payload).toMatchObject({
+      parse_mode: "HTML",
+      text: "↩️ You withdrew your recommendation of <b>Dune &lt;1&gt;</b>.",
+      ephemeral_message_parameters: { callback_query_id: tap.callback_query?.id },
+    });
+    expect(fixture.calls[0]?.payload.reply_markup).toBeUndefined();
+  });
+
+  it("changes nothing when another Member taps it, telling only them (BR-003)", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:b1:4", ephemeralMessageId: 82 }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "rcs:b1:2", ephemeralMessageId: 83 }));
+    fixture.calls.length = 0;
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rcw:${ALICE.id}:b1`, messageId: 4200 }));
+
+    expect(recommendationsOf(fixture)).toEqual([`${ALICE.id}:b1:4`, `${BOB.id}:b1:2`]);
+    expect(fixture.calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+    expect(fixture.calls[0]?.payload).toMatchObject({ text: "Only the member who made this recommendation can withdraw it.", show_alert: true });
+  });
+
+  it("only tells the recommender there is nothing to withdraw when it was already withdrawn", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:b1:4", ephemeralMessageId: 84 }));
+    const tap = callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rcw:${ALICE.id}:b1`, messageId: 4200 });
+    await fixture.bot.handleUpdate(tap);
+    fixture.calls.length = 0;
+
+    await fixture.bot.handleUpdate(tap);
+
+    expect(fixture.calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+    expect(fixture.calls[0]?.payload.text).toBe("You have no recommendation of Dune <1> to withdraw.");
+  });
+
+  it("announces a new Recommendation of the Book after a withdrawal (RISK-002)", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:b1:4", ephemeralMessageId: 85 }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: `rcw:${ALICE.id}:b1`, messageId: 4200 }));
+    fixture.calls.length = 0;
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:b1:3", ephemeralMessageId: 86 }));
+
+    expect(callsOf(fixture.calls, "sendMessage").map((call) => String(call.payload.text))).toEqual([expect.stringContaining("Alice recommends")]);
+  });
+
+  it("says privately that the Book no longer exists when it was removed (EDGE-002)", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:b1:4", ephemeralMessageId: 87 }));
+    await fixture.books.remove(toClubId(CLUB_A), "b1");
+    fixture.calls.length = 0;
+
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: `rcw:${ALICE.id}:b1`, messageId: 4200 }));
+
+    expect(fixture.calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+    expect(fixture.calls[0]?.payload.text).toBe("This book no longer exists.");
+  });
+
+  it("never withdraws a Recommendation in another Club, whatever the button says", async () => {
+    const fixture = await clubWithBook();
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "rcs:b1:4", ephemeralMessageId: 88 }));
+    await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_B, from: ALICE, data: `rcw:${ALICE.id}:b1`, messageId: 4200 }));
+    expect(recommendationsOf(fixture)).toEqual([`${ALICE.id}:b1:4`]);
+  });
+});

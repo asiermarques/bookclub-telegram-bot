@@ -32,18 +32,18 @@ describe("setupBot", () => {
     const setMyCommands = calls.find((call) => call.method === "setMyCommands");
     expect(setMyCommands?.payload.scope).toEqual({ type: "all_group_chats" });
     const commands = setMyCommands?.payload.commands as { command: string; description: string }[];
-    expect(commands.map((c) => c.command)).toEqual(["book_add", "book_remove", "book_shelf", "book_want", "book_reading", "book_done", "book_abandon"]);
+    expect(commands.map((c) => c.command)).toEqual(["book_add", "book_remove", "book_shelf", "book_want", "book_reading", "book_done", "book_abandon", "book_recommend"]);
     for (const { command, description } of commands) {
       expect(command).toMatch(/^book_[a-z_]+$/);
       expect(description).toMatch(/^[A-Z][A-Za-z ,'()-]+$/);
     }
   });
 
-  it("registers every command as ephemeral, /book_add included, so only its sender sees it (003, 006, 007)", async () => {
+  it("registers every command as ephemeral, /book_add included, so only its sender sees it (003, 006, 007, 008)", async () => {
     const { api, calls } = recordingApi();
     await setupBot(api, { webhookUrl: "https://bot.example.workers.dev/", webhookSecret: "s3cret" });
     const commands = calls.find((call) => call.method === "setMyCommands")?.payload.commands as { command: string; is_ephemeral?: boolean }[];
-    expect(commands.filter((c) => c.is_ephemeral === true).map((c) => c.command)).toEqual(["book_add", "book_remove", "book_shelf", "book_want", "book_reading", "book_done", "book_abandon"]);
+    expect(commands.filter((c) => c.is_ephemeral === true).map((c) => c.command)).toEqual(["book_add", "book_remove", "book_shelf", "book_want", "book_reading", "book_done", "book_abandon", "book_recommend"]);
   });
 
   it("returns the bot info JSON to store as the BOT_INFO secret", async () => {

@@ -5,9 +5,10 @@ How to use the book club bot inside a Telegram group. For deployment and operato
 
 The bot turns a Telegram group into a **Club**: members add the books they want to read by
 pasting a link, and the bot stores the title, author and cover, and members say what they want
-to read, are reading, finished or abandoned. Today these commands work: `/book_add`,
-`/book_remove`, `/book_shelf`, `/book_want`, `/book_reading`, `/book_done` and `/book_abandon`.
-Recommendations and the club book are planned (see [Coming soon](#coming-soon)).
+to read, are reading, finished or abandoned, and recommend books with a star rating. Today these
+commands work: `/book_add`, `/book_remove`, `/book_shelf`, `/book_want`, `/book_reading`,
+`/book_done`, `/book_abandon` and `/book_recommend`. The club book is planned (see
+[Coming soon](#coming-soon)).
 
 Bot messages are in English.
 
@@ -19,6 +20,7 @@ Bot messages are in English.
 | Member | Anyone in the group who uses the bot. |
 | Book | A book added to the club from its link. The same book in two clubs is two separate Books. |
 | Reading status | Where a member stands with a book: wants to read it, is reading it, finished it or abandoned it. One per member and book. |
+| Recommendation | A member recommending a club book to the whole club, with a rating of 1 to 5 stars. One per member and book. |
 | Bot operator | A Telegram user allowed by the deployment to authorize groups. Unrelated to being a group admin. |
 
 ## Getting started
@@ -48,6 +50,7 @@ Other cases:
 | `/book_reading` | Pick a club book you're reading (the picker is only shown to you). |
 | `/book_done` | Pick a club book you finished (the picker is only shown to you). |
 | `/book_abandon` | Pick a club book you abandoned (the picker is only shown to you). |
+| `/book_recommend` | Pick a club book and give it 1 to 5 stars to recommend it to the club (the picker is only shown to you). |
 
 You can also mention the bot instead of using a command, when Telegram delivers the mention:
 `@<bot> add <link>` and `@<bot> remove`. Any other text after the mention gets the list of
@@ -151,6 +154,25 @@ Dune — Frank Herbert
 - If the club has no books, the bot suggests `/book_add`. A button for a book that was removed
   since just says the book no longer exists. Removing a book removes everyone's status on it.
 
+### Recommend a book: `/book_recommend`
+
+- The bot shows **only you** a keyboard with the club's books, like the reading status commands
+  (10 per page, « Previous / Next »).
+- Tap a book, then tap how many stars you give it, from ★☆☆☆☆ to ★★★★★. Any club book can be
+  recommended, whatever your reading status on it.
+- Your **first** recommendation of a book is announced **in the group**, for example
+  "⭐ Alice recommends **Dune** by Frank Herbert ★★★★☆", and only you see "You recommended …".
+- **Changed your mind about the stars?** Recommend the same book again: your rating is replaced
+  and only you are told. Nothing new is posted, so the earlier announcement keeps showing the old
+  stars.
+- **Want to take it back?** Tap **Withdraw** under your announcement: your recommendation is
+  deleted and only you are told. The announcement stays in the chat. Only the member who made a
+  recommendation can withdraw it; anyone else tapping the button just gets a notice. If you
+  recommend the book again later, it is announced again.
+- If the club has no books, the bot suggests `/book_add`. A book that was removed since just says
+  it no longer exists. Removing a book removes its recommendations.
+- Written reviews, and seeing recommendations or average ratings on the shelf, aren't available.
+
 ## Privacy
 
 - The bot runs with Telegram **privacy mode on**: it doesn't read regular group conversation,
@@ -164,5 +186,4 @@ Planned, not available yet (see [`PRODUCT.md`](PRODUCT.md)):
 | Command | Purpose |
 |---|---|
 | `/book_shelf` (more) | Also see the current club book. |
-| `/book_recommend` | Recommend a club book to the club, optionally mentioning members. |
 | `/book_club` | Show or set the book the club reads together. |

@@ -9,6 +9,7 @@ import { ListBooksAddedBy } from "../../src/application/list-books-added-by.ts";
 import { RemoveBook } from "../../src/application/remove-book.ts";
 import { ListShelfBooks } from "../../src/application/list-shelf-books.ts";
 import { ListShelfReadings } from "../../src/application/list-shelf-readings.ts";
+import { ListShelfRecommendations } from "../../src/application/list-shelf-recommendations.ts";
 import { ClearReadingStatus } from "../../src/application/clear-reading-status.ts";
 import { SetReadingStatus } from "../../src/application/set-reading-status.ts";
 import { PickBookToRecommend } from "../../src/application/pick-book-to-recommend.ts";
@@ -36,7 +37,7 @@ export function botFixture({
 }: { operators?: string; authorizedClubs?: number[] } = {}) {
   const members = new InMemoryMemberDirectory();
   const readings = new InMemoryReadingRepository(members);
-  const recommendations = new InMemoryRecommendationRepository();
+  const recommendations = new InMemoryRecommendationRepository(members);
   const books = new InMemoryBookRepository(readings, recommendations);
   const authorizations = new InMemoryClubAuthorizations();
   for (const chatId of authorizedClubs) authorizations.byClub.set(toClubId(chatId), { by: toMemberId(ALICE.id), at: new Date(0) });
@@ -69,8 +70,9 @@ export function botFixture({
       completeBookMetadata: new CompleteBookMetadata(books),
       listBooksAddedBy: new ListBooksAddedBy(books),
       removeBook: new RemoveBook(books),
-      listShelfBooks: new ListShelfBooks(books, members),
+      listShelfBooks: new ListShelfBooks(books, members, recommendations),
       listShelfReadings: new ListShelfReadings(readings, books),
+      listShelfRecommendations: new ListShelfRecommendations(recommendations, books),
       setReadingStatus: new SetReadingStatus(books, readings, members, fixedClock()),
       clearReadingStatus: new ClearReadingStatus(books, readings),
       pickBookToRecommend: new PickBookToRecommend(books),

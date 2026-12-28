@@ -88,8 +88,9 @@ or a store.
 ### Shelf
 - `/book_shelf` — lists the club's Books, most recently added first, 10 per page, with
   « Previous / Next » buttons that edit the same message. Each entry shows the title linked to
-  the Book's link (or the link-derived label until it has a title) and the author when known.
-  The header gives the number of Books and the page.
+  the Book's link (or the link-derived label until it has a title) and the author when known,
+  then, for a Book with Recommendations, its average Rating to one decimal and how many
+  Recommendations it has ("★ 4.3 (3)", 010). The header gives the number of Books and the page.
 - `/book_shelf mine` lists only the Books the requesting member added in this club. Paging a
   member's list keeps showing that member's Books, whoever taps.
 - **Private Shelf (003):** `/book_shelf` is an *ephemeral* command: other members don't see it
@@ -99,9 +100,9 @@ or a store.
   when the app restarts; sending `/book_shelf` again reopens the Shelf. A `/book_shelf` that
   arrives as a normal message (e.g. from a client without ephemeral commands) still gets the
   public Shelf, and its buttons edit that public message for everyone.
-- Under the list, a toggle switches lists from page 1, on two rows: **All books | My books** and
-  **Reading now | History**. "My books" always means the member who taps it. A `✓` marks the list
-  shown.
+- Under the list, a toggle switches lists from page 1, on three rows: **All books | My books**,
+  **Reading now | History** and **Recommended**. "My books" always means the member who taps it.
+  A `✓` marks the list shown.
 - **Reading now (003)** shows the club's Readings in two sections, *Reading* then *Want to read*;
   **History** shows *Finished* then *Abandoned*. Each entry is a Book (linked title and author, or
   link-derived label) followed by the members with that status on it, by their current display
@@ -109,7 +110,14 @@ or a store.
   omitted. Entries are ordered by section, then by the most recent status change first; 10 per
   page with the same « Previous / Next » buttons, and a section continuing on the next page
   repeats its heading.
-- Every tap reads the list afresh: Books and Readings added, changed or removed since are
+- **Recommended (010)** lists the club's Books with at least one Recommendation, best average
+  Rating first, then the most recommended, then the most recently (re)rated; 10 per page with the
+  same « Previous / Next » buttons. Each entry is a Book (linked title and author, or link-derived
+  label) with its average and count, and on the next line its recommenders by current display
+  name with their stars ("Alice ★★★★☆, Bob ★★★★★"), in the order they recommended it; a long list
+  ends with "and N more". With nothing recommended it says so, hinting `/book_recommend`, and
+  keeps the toggle.
+- Every tap reads the list afresh: Books, Readings and Recommendations added, changed or removed since are
   reflected, and a page that no longer exists shows the last one. Any member can tap the buttons.
 - A club with no Books gets a hint to use `/book_add`; a member who added none is told so, and
   keeps the toggle to switch back. A Reading view with nothing to show says nobody is reading
@@ -131,7 +139,7 @@ or a store.
   into "⭐ You recommended …".
 - Recommending a book again **replaces the Rating** and is confirmed **only to that member**;
   nothing new is posted, so the earlier announcement keeps the old stars (accepted, requisites 008
-  RISK-001). A retried tap is a replacement too, so a Recommendation is never announced twice.
+  RISK-001); the Shelf always shows the current Ratings (010). A retried tap is a replacement too, so a Recommendation is never announced twice.
 - Every announcement carries a **Withdraw** button. Only the recommender's tap deletes the
   Recommendation, confirmed only to them ("↩️ You withdrew your recommendation of …", an ephemeral
   reply to the tap). Anyone else, or the recommender once it is gone, only gets a private notice;
@@ -142,8 +150,9 @@ or a store.
   an ephemeral reply to the tap.
 - A club with no books gets a hint to use `/book_add`. Picking a book that was removed since saves
   nothing and says the book no longer exists. Removing a book removes its Recommendations.
-- No written reviews, `@member` targets, or Recommendations and Ratings outside the announcement
-  (Shelf, averages, rankings) yet (requisites 008 non-goals).
+- Ratings are seen on the Shelf (its Book entries and the Recommended view, 010), not on the
+  Reading views or the keyboards. No written reviews or `@member` targets (requisites 008, 010
+  non-goals).
 
 ### Club book
 - `/book_club` — shows the current club book.

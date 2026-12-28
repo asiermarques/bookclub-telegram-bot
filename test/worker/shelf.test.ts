@@ -91,3 +91,31 @@ describe("the private Shelf and its Reading views through the Worker (003)", () 
     expect(history).not.toContain("elsewhere");
   });
 });
+
+describe("Ratings on the Shelf through the Worker (010)", () => {
+  it("shows the Club's Ratings on Shelf entries and the Recommended view, from D1 and only for this Club", async () => {
+    const telegram = stubTelegramApi();
+    await authorizeClub(-731);
+    await authorizeClub(-732);
+    await sendUpdate(messageUpdate({ chatId: -731, from: ALICE, text: "/book_add https://example.com/a" }));
+    await sendUpdate(messageUpdate({ chatId: -731, from: ALICE, text: "/book_add https://example.com/b" }));
+    await sendUpdate(messageUpdate({ chatId: -732, from: ALICE, text: "/book_add https://example.com/a" }));
+    const [a, b] = (await booksOf(-731)).map((book) => book.id);
+    const [elsewhere] = (await booksOf(-732)).map((book) => book.id);
+    await sendUpdate(callbackQueryUpdate({ chatId: -731, from: ALICE, data: `rcs:${a}:4` }));
+    await sendUpdate(callbackQueryUpdate({ chatId: -731, from: BOB, data: `rcs:${a}:5` }));
+    await sendUpdate(callbackQueryUpdate({ chatId: -731, from: BOB, data: `rcs:${b}:5` }));
+    await sendUpdate(callbackQueryUpdate({ chatId: -732, from: ALICE, data: `rcs:${elsewhere}:1` }));
+
+    await sendUpdate(messageUpdate({ chatId: -731, from: BOB, text: "/book_shelf" }));
+    const shelf = String(telegram.at(-1)?.payload.text);
+    expect(shelf).toContain("example.com/a</a> · ★ 4.5 (2)");
+    expect(shelf).toContain("example.com/b</a> · ★ 5.0 (1)");
+
+    await sendUpdate(callbackQueryUpdate({ chatId: -731, from: BOB, data: "sh:s:0" }));
+    const recommended = String(telegram.filter((call) => call.method === "editMessageText").at(-1)?.payload.text);
+    expect(recommended).toContain("example.com/b</a> — ★ 5.0 (1)\nBob ★★★★★");
+    expect(recommended).toContain("example.com/a</a> — ★ 4.5 (2)\nAlice ★★★★☆, Bob ★★★★★");
+    expect(recommended.indexOf("example.com/b")).toBeLessThan(recommended.indexOf("example.com/a"));
+  });
+});

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { InMemoryBookRepository, InMemoryMemberDirectory } from "../../test/support/in-memory.ts";
+import { InMemoryBookRepository, InMemoryMemberDirectory, InMemoryRecommendationRepository } from "../../test/support/in-memory.ts";
 import { type ClubId, type MemberId, toClubId, toMemberId } from "../domain/club.ts";
 import { ListShelfBooks, SHELF_PAGE_SIZE } from "./list-shelf-books.ts";
 
@@ -11,6 +11,7 @@ const bob = toMemberId(2);
 describe("Listing the Shelf's Books (005 US-001)", () => {
   let books: InMemoryBookRepository;
   let members: InMemoryMemberDirectory;
+  let recommendations: InMemoryRecommendationRepository;
   let listShelfBooks: ListShelfBooks;
 
   async function add(clubId: ClubId, n: number, addedBy: MemberId = alice, addedAt = new Date(n * 1000)) {
@@ -18,9 +19,10 @@ describe("Listing the Shelf's Books (005 US-001)", () => {
   }
 
   beforeEach(() => {
-    books = new InMemoryBookRepository();
+    recommendations = new InMemoryRecommendationRepository();
+    books = new InMemoryBookRepository(undefined, recommendations);
     members = new InMemoryMemberDirectory();
-    listShelfBooks = new ListShelfBooks(books, members);
+    listShelfBooks = new ListShelfBooks(books, members, recommendations);
   });
 
   it("returns the first page of the Club's Books, most recently added first", async () => {
@@ -49,11 +51,24 @@ describe("Listing the Shelf's Books (005 US-001)", () => {
   it("returns a single empty page for a Club without Books", async () => {
     expect(await listShelfBooks.execute({ clubId: club, page: 0 })).toEqual({
       books: [],
+      ratings: new Map(),
       total: 0,
       page: 0,
       pageCount: 1,
       addedBy: null,
     });
+  });
+
+  it("gives the Rating summary of each Book on the page that has Recommendations, in this Club only (010 FR-001)", async () => {
+    for (let n = 1; n <= 12; n++) await add(club, n);
+    await add(otherClub, 13);
+    await recommendations.recommend(club, alice, "b12", 4, new Date(0));
+    await recommendations.recommend(club, bob, "b12", 5, new Date(0));
+    await recommendations.recommend(club, alice, "b1", 3, new Date(0));
+    await recommendations.recommend(otherClub, alice, "b13", 1, new Date(0));
+
+    expect([...(await listShelfBooks.execute({ clubId: club, page: 0 })).ratings]).toEqual([["b12", { average: 4.5, count: 2 }]]);
+    expect([...(await listShelfBooks.execute({ clubId: club, page: 1 })).ratings]).toEqual([["b1", { average: 3, count: 1 }]]);
   });
 
   it("returns any page, and the last page for a page past the end (005 US-002)", async () => {

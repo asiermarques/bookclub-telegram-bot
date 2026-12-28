@@ -5,14 +5,14 @@ import type { ClubMigration } from "../../src/application/ports/club-migration.t
 import type { BookRepository, NewBook } from "../../src/application/ports/book-repository.ts";
 import type { MemberDirectory } from "../../src/application/ports/member-directory.ts";
 import type { BookReadings, ReadingRepository } from "../../src/application/ports/reading-repository.ts";
-import type { RecommendationRepository } from "../../src/application/ports/recommendation-repository.ts";
+import type { BookRecommendations, RecommendationRepository } from "../../src/application/ports/recommendation-repository.ts";
 import type { Clock, IdGenerator } from "../../src/application/ports/system.ts";
 import type { RawBookMetadata } from "../../src/domain/book-metadata.ts";
 import type { BookMetadata } from "../../src/domain/book-metadata.ts";
 import type { Book, BookId, MetadataStatus } from "../../src/domain/book.ts";
 import type { ClubId, Member, MemberId } from "../../src/domain/club.ts";
 import type { Reading, ReadingStatus } from "../../src/domain/reading.ts";
-import type { Rating, Recommendation } from "../../src/domain/recommendation.ts";
+import type { Rating, RatingSummary, Recommendation } from "../../src/domain/recommendation.ts";
 
 export class InMemoryReadingRepository implements ReadingRepository, ClubMigration {
   readings: Reading[] = [];
@@ -87,9 +87,67 @@ export class InMemoryReadingRepository implements ReadingRepository, ClubMigrati
 }
 
 export class InMemoryRecommendationRepository implements RecommendationRepository, ClubMigration {
+  /** In the order they were first made (an update keeps its place), like `created_at` in D1. */
   recommendations: Recommendation[] = [];
   /** Whether the Club has the Book; set by the InMemoryBookRepository holding this Club's Books. */
   bookExists: (clubId: ClubId, bookId: BookId) => boolean = () => true;
+  /** The Club's Book; set by the InMemoryBookRepository holding this Club's Books. */
+  bookOf: (clubId: ClubId, bookId: BookId) => Book | null = () => null;
+
+  /** `members`, when given, names the recommenders on the Shelf's Recommended view. */
+  constructor(private readonly members?: InMemoryMemberDirectory) {}
+
+  private summaryOf(recommendations: Recommendation[]): RatingSummary {
+    return { average: recommendations.reduce((sum, r) => sum + r.rating, 0) / recommendations.length, count: recommendations.length };
+  }
+
+  /** The Club's recommended Books that exist, in listing order (010 FR-003). */
+  private recommendedBooks(clubId: ClubId): BookRecommendations[] {
+    const groups = new Map<BookId, { book: Book; recommendations: Recommendation[] }>();
+    for (const recommendation of this.recommendations) {
+      const book = this.bookOf(clubId, recommendation.bookId);
+      if (recommendation.clubId !== clubId || book === null) continue;
+      const group = groups.get(book.id) ?? { book, recommendations: [] };
+      group.recommendations.push(recommendation);
+      groups.set(book.id, group);
+    }
+    const latest = (recommendations: Recommendation[]) => Math.max(...recommendations.map((r) => r.updatedAt.getTime()));
+    return [...groups.values()]
+      .map(({ book, recommendations }) => ({ book, recommendations, rating: this.summaryOf(recommendations) }))
+      .sort(
+        (a, b) =>
+          b.rating.average - a.rating.average ||
+          b.rating.count - a.rating.count ||
+          latest(b.recommendations) - latest(a.recommendations) ||
+          (a.book.id < b.book.id ? 1 : a.book.id > b.book.id ? -1 : 0),
+      )
+      .map(({ book, recommendations, rating }) => ({
+        book,
+        rating,
+        recommenders: recommendations.map((r) => ({
+          id: r.memberId,
+          displayName: this.members?.members.get(r.memberId)?.displayName ?? null,
+          rating: r.rating,
+        })),
+      }));
+  }
+
+  async ratingsOf(clubId: ClubId, bookIds: readonly BookId[]): Promise<Map<BookId, RatingSummary>> {
+    const ratings = new Map<BookId, RatingSummary>();
+    for (const bookId of bookIds) {
+      const recommendations = this.recommendations.filter((r) => r.clubId === clubId && r.bookId === bookId);
+      if (recommendations.length > 0) ratings.set(bookId, this.summaryOf(recommendations));
+    }
+    return ratings;
+  }
+
+  async countRecommendedBooks(clubId: ClubId): Promise<number> {
+    return this.recommendedBooks(clubId).length;
+  }
+
+  async listRecommendedBooks(clubId: ClubId, { offset, limit }: { offset: number; limit: number }): Promise<BookRecommendations[]> {
+    return this.recommendedBooks(clubId).slice(offset, offset + limit);
+  }
 
   private find(clubId: ClubId, memberId: MemberId, bookId: BookId): Recommendation | undefined {
     return this.recommendations.find((r) => r.clubId === clubId && r.memberId === memberId && r.bookId === bookId);
@@ -136,14 +194,18 @@ export class InMemoryBookRepository implements BookRepository, ClubMigration {
     private readonly recommendations?: InMemoryRecommendationRepository,
   ) {
     const bookExists = (clubId: ClubId, bookId: BookId) => this.books.some((b) => b.clubId === clubId && b.id === bookId);
+    const bookOf = (clubId: ClubId, bookId: BookId) => {
+      const book = this.books.find((b) => b.clubId === clubId && b.id === bookId);
+      return book ? { ...book } : null;
+    };
     if (readings) {
       readings.bookExists = bookExists;
-      readings.bookOf = (clubId, bookId) => {
-        const book = this.books.find((b) => b.clubId === clubId && b.id === bookId);
-        return book ? { ...book } : null;
-      };
+      readings.bookOf = bookOf;
     }
-    if (recommendations) recommendations.bookExists = bookExists;
+    if (recommendations) {
+      recommendations.bookExists = bookExists;
+      recommendations.bookOf = bookOf;
+    }
   }
 
   async moveClub(from: ClubId, to: ClubId): Promise<void> {

@@ -1,7 +1,7 @@
 /** All user-facing bot copy (English, decided for the MVP). Keep it out of the domain. */
 
 import type { ReadingStatus } from "../../../domain/reading.ts";
-import type { Rating } from "../../../domain/recommendation.ts";
+import type { Rating, RatingSummary } from "../../../domain/recommendation.ts";
 import { BOOK_COMMANDS } from "./commands.ts";
 
 export function escapeHtml(text: string): string {
@@ -109,7 +109,12 @@ export interface ShelfEntry {
   url: string;
   name: string;
   author: string | null;
+  /** The Book's Rating summary, when it has Recommendations (010 FR-001). */
+  rating?: RatingSummary | undefined;
 }
+
+/** A Book's average Rating to one decimal and how many Recommendations it has, e.g. ★ 4.3 (3) (010 FR-001). */
+export const ratingSummary = ({ average, count }: RatingSummary) => `★ ${average.toFixed(1)} (${count})`;
 
 /** A Member's name in an HTML message; used when a Member has no recorded name. */
 const SOMEONE = "A member";
@@ -136,7 +141,8 @@ export function shelfMessage({
   const lines = entries.map((entry, index) => {
     const link = `<a href="${escapeHtml(entry.url)}">${escapeHtml(truncate(entry.name, MAX_SHELF_NAME))}</a>`;
     const author = entry.author === null ? "" : ` — ${escapeHtml(truncate(entry.author, MAX_SHELF_AUTHOR))}`;
-    return `${firstNumber + index}. ${link}${author}`;
+    const rating = entry.rating === undefined ? "" : ` · ${ratingSummary(entry.rating)}`;
+    return `${firstNumber + index}. ${link}${author}${rating}`;
   });
   return [header, "", ...lines].join("\n");
 }
@@ -160,19 +166,24 @@ const READING_SECTIONS: Record<ReadingStatus, string> = {
 const MAX_MEMBER_NAME = 40;
 const MAX_MEMBER_NAMES = 160;
 
-/** HTML: as many names as fit (always the first), then how many more Members there are. */
-function memberNames(names: (string | null)[]): string {
+/** HTML: as many of the plain-text `items` as fit in `max` characters (always the first), then how many more there are. */
+function listWithMore(items: string[], max: number): string {
   const shown: string[] = [];
   let length = 0;
-  for (const name of names.map((n) => truncate(n ?? SOMEONE, MAX_MEMBER_NAME))) {
-    const next = length + (shown.length > 0 ? 2 : 0) + name.length;
-    if (shown.length > 0 && next > MAX_MEMBER_NAMES) break;
-    shown.push(name);
+  for (const item of items) {
+    const next = length + (shown.length > 0 ? 2 : 0) + item.length;
+    if (shown.length > 0 && next > max) break;
+    shown.push(item);
     length = next;
   }
-  const hidden = names.length - shown.length;
+  const hidden = items.length - shown.length;
   return `${escapeHtml(shown.join(", "))}${hidden > 0 ? ` and ${hidden} more` : ""}`;
 }
+
+const memberName = (name: string | null) => truncate(name ?? SOMEONE, MAX_MEMBER_NAME);
+
+/** HTML: as many names as fit (always the first), then how many more Members there are. */
+const memberNames = (names: (string | null)[]) => listWithMore(names.map(memberName), MAX_MEMBER_NAMES);
 
 /** A Book on a Readings view and the Members (null: unknown name) with the section's status on it. */
 export interface ReadingsEntry extends ShelfEntry {
@@ -200,6 +211,38 @@ export function readingsMessage({
       }),
     ].join("\n"),
   );
+  return [header, ...blocks].join("\n\n");
+}
+
+export const RECOMMENDED = "Recommended";
+
+/** HTML: the Recommended view when no Book of the Club is recommended (010 FR-004). */
+export const NOBODY_RECOMMENDED = "Nobody in this club has recommended a book yet. Recommend one with /book_recommend.";
+
+/** Recommenders with their stars are capped so a page of ten Books stays below Telegram's 4096-character limit. */
+const MAX_RECOMMENDERS = 180;
+
+/** A recommended Book on the Recommended view and its recommenders (null: unknown name) with their Ratings. */
+export interface RecommendationsEntry extends ShelfEntry {
+  rating: RatingSummary;
+  recommenders: { name: string | null; rating: Rating }[];
+}
+
+/**
+ * One page of the Recommended view (010 FR-003): header (page), then each Book with its average
+ * and count, and on the next line its recommenders with their stars.
+ */
+export function recommendationsMessage({ entries, page, pageCount }: { entries: RecommendationsEntry[]; page: number; pageCount: number }): string {
+  const header = `⭐ <b>${RECOMMENDED}</b> · page ${page + 1} of ${pageCount}`;
+  const blocks = entries.map((entry) => {
+    const link = `<a href="${escapeHtml(entry.url)}">${escapeHtml(truncate(entry.name, MAX_SHELF_NAME))}</a>`;
+    const author = entry.author === null ? "" : ` by ${escapeHtml(truncate(entry.author, MAX_SHELF_AUTHOR))}`;
+    const recommenders = listWithMore(
+      entry.recommenders.map(({ name, rating }) => `${memberName(name)} ${stars(rating)}`),
+      MAX_RECOMMENDERS,
+    );
+    return `• ${link}${author} — ${ratingSummary(entry.rating)}\n${recommenders}`;
+  });
   return [header, ...blocks].join("\n\n");
 }
 

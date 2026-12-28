@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { toClubId, toMemberId } from "../../../domain/club.ts";
 import { D1BookRepository } from "./d1-book-repository.ts";
 import { D1ClubMigration } from "./d1-club-migration.ts";
+import { D1MemberDirectory } from "./d1-member-directory.ts";
 import { D1RecommendationRepository } from "./d1-recommendation-repository.ts";
 
 const books = new D1BookRepository(env.DB);
@@ -125,5 +126,60 @@ describe("D1ClubMigration.moveClub with Recommendations (008)", () => {
     await migration.moveClub(toClubId(-70), toClubId(-71));
     expect(await recommendationsOf(-70)).toEqual([]);
     expect(await recommendationsOf(-71)).toEqual([`${alice}:b9:2`]);
+  });
+});
+
+describe("D1RecommendationRepository Shelf reads (010)", () => {
+  const carol = toMemberId(3);
+
+  it("summarizes the Ratings of the given Books of the Club only (FR-001, BR-001)", async () => {
+    await addBook(-80, "b1");
+    await addBook(-80, "b2");
+    await addBook(-80, "b3");
+    await addBook(-81, "b1");
+    await recommendations.recommend(toClubId(-80), alice, "b1", 4, new Date(0));
+    await recommendations.recommend(toClubId(-80), bob, "b1", 5, new Date(0));
+    await recommendations.recommend(toClubId(-80), bob, "b2", 2, new Date(0));
+    await recommendations.recommend(toClubId(-81), alice, "b1", 1, new Date(0));
+
+    const ratings = await recommendations.ratingsOf(toClubId(-80), ["b1", "b3"]);
+    expect([...ratings]).toEqual([["b1", { average: 4.5, count: 2 }]]);
+    expect(await recommendations.ratingsOf(toClubId(-80), [])).toEqual(new Map());
+  });
+
+  it("counts and pages the Club's recommended Books, best rated first, with the recommenders' names (FR-003)", async () => {
+    await new D1MemberDirectory(env.DB).record({ id: alice, displayName: "Alice" }, new Date(0));
+    for (const id of ["b1", "b2", "b3", "b4", "b5"]) await addBook(-82, id);
+    await addBook(-83, "b1");
+    // b1: 4.5 (2) · b2: 5.0 (1) · b3: 4.5 (2), changed later than b1 · b4: 4.5 (1) · b5: none.
+    await recommendations.recommend(toClubId(-82), bob, "b1", 5, new Date(2000));
+    await recommendations.recommend(toClubId(-82), alice, "b1", 4, new Date(1000));
+    await recommendations.recommend(toClubId(-82), carol, "b2", 5, new Date(1000));
+    await recommendations.recommend(toClubId(-82), alice, "b3", 5, new Date(1000));
+    await recommendations.recommend(toClubId(-82), bob, "b3", 4, new Date(3000));
+    await recommendations.recommend(toClubId(-82), alice, "b4", 5, new Date(1000));
+    await recommendations.recommend(toClubId(-82), alice, "b4", 4, new Date(1500));
+    await recommendations.recommend(toClubId(-83), alice, "b1", 1, new Date(9000));
+
+    expect(await recommendations.countRecommendedBooks(toClubId(-82))).toBe(4);
+    const all = await recommendations.listRecommendedBooks(toClubId(-82), { offset: 0, limit: 10 });
+    expect(all.map(({ book, rating }) => `${book.id}:${rating.average}:${rating.count}`)).toEqual(["b2:5:1", "b3:4.5:2", "b1:4.5:2", "b4:4:1"]);
+    expect(all[2]?.recommenders).toEqual([
+      { id: alice, displayName: "Alice", rating: 4 },
+      { id: bob, displayName: null, rating: 5 },
+    ]);
+    expect(all[0]?.book).toMatchObject({ id: "b2", canonicalUrl: "https://example.com/b2" });
+
+    const second = await recommendations.listRecommendedBooks(toClubId(-82), { offset: 1, limit: 2 });
+    expect(second.map(({ book }) => book.id)).toEqual(["b3", "b1"]);
+    expect(await recommendations.listRecommendedBooks(toClubId(-82), { offset: 4, limit: 10 })).toEqual([]);
+  });
+
+  it("forgets withdrawn Recommendations and Books with none left (EDGE-002)", async () => {
+    await addBook(-84, "b1");
+    await recommendations.recommend(toClubId(-84), alice, "b1", 4, new Date(0));
+    await recommendations.withdraw(toClubId(-84), alice, "b1");
+    expect(await recommendations.countRecommendedBooks(toClubId(-84))).toBe(0);
+    expect(await recommendations.ratingsOf(toClubId(-84), ["b1"])).toEqual(new Map());
   });
 });

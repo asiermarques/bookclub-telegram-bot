@@ -1326,6 +1326,7 @@ describe("/book_shelf All | Mine toggle (005 US-004)", () => {
         { text: "Reading now", callback_data: "sh:r:0" },
         { text: "History", callback_data: "sh:h:0" },
       ],
+      [{ text: "Recommended", callback_data: "sh:s:0" }],
     ]);
 
     await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "/book_shelf mine" }));
@@ -1339,6 +1340,7 @@ describe("/book_shelf All | Mine toggle (005 US-004)", () => {
         { text: "Reading now", callback_data: "sh:r:0" },
         { text: "History", callback_data: "sh:h:0" },
       ],
+      [{ text: "Recommended", callback_data: "sh:s:0" }],
     ]);
   });
 
@@ -1348,6 +1350,7 @@ describe("/book_shelf All | Mine toggle (005 US-004)", () => {
     expect(keyboardOf(callsOf(calls, "sendMessage")[0]).map((row) => row.map((button) => button.callback_data))).toEqual([
       ["sh:a:0", "sh:me"],
       ["sh:r:0", "sh:h:0"],
+      ["sh:s:0"],
     ]);
   });
 
@@ -1386,6 +1389,7 @@ describe("/book_shelf All | Mine toggle (005 US-004)", () => {
         { text: "Reading now", callback_data: "sh:r:0" },
         { text: "History", callback_data: "sh:h:0" },
       ],
+      [{ text: "Recommended", callback_data: "sh:s:0" }],
     ]);
   });
 
@@ -2035,6 +2039,7 @@ describe("Shelf Reading views (003 US-002, US-003, US-004)", () => {
           { text: "✓ Reading now", callback_data: "sh:r:0" },
           { text: "History", callback_data: "sh:h:0" },
         ],
+        [{ text: "Recommended", callback_data: "sh:s:0" }],
       ]);
     });
 
@@ -2141,6 +2146,7 @@ describe("Shelf Reading views (003 US-002, US-003, US-004)", () => {
           { text: "Reading now", callback_data: "sh:r:0" },
           { text: "History", callback_data: "sh:h:0" },
         ],
+        [{ text: "Recommended", callback_data: "sh:s:0" }],
       ]);
     });
   });
@@ -2161,7 +2167,7 @@ describe("Shelf Reading views (003 US-002, US-003, US-004)", () => {
       expect(textOf(edit)).toContain("page 1 of 3");
       expect(titlesIn(textOf(edit))).toEqual([13, 12, 11, 10, 9, 8, 7, 6, 5, 4]);
       expect(keyboardOf(edit)[0]).toEqual([{ text: "Next »", callback_data: "sh:r:1" }]);
-      expect(keyboardOf(edit).slice(1).flat().map((button) => button.text)).toEqual(["All books", "My books", "✓ Reading now", "History"]);
+      expect(keyboardOf(edit).slice(1).flat().map((button) => button.text)).toEqual(["All books", "My books", "✓ Reading now", "History", "Recommended"]);
     });
 
     it("repeats a section's heading when it continues on the next page", async () => {
@@ -2223,9 +2229,12 @@ describe("Shelf Reading views (003 US-002, US-003, US-004)", () => {
       expect(text).toContain('<b>Abandoned</b>\n• <a href="https://example.com/3">Book 3</a> — Luis');
       expect(text.indexOf("<b>Finished</b>")).toBeLessThan(text.indexOf("<b>Abandoned</b>"));
       expect(text).not.toContain("Book 1<");
-      expect(keyboardOf(edit).at(-1)).toEqual([
-        { text: "Reading now", callback_data: "sh:r:0" },
-        { text: "✓ History", callback_data: "sh:h:0" },
+      expect(keyboardOf(edit).slice(-2)).toEqual([
+        [
+          { text: "Reading now", callback_data: "sh:r:0" },
+          { text: "✓ History", callback_data: "sh:h:0" },
+        ],
+        [{ text: "Recommended", callback_data: "sh:s:0" }],
       ]);
     });
 
@@ -2246,7 +2255,7 @@ describe("Shelf Reading views (003 US-002, US-003, US-004)", () => {
       expect(textOf(edit)).toContain("Nobody in this club has finished or abandoned a book yet");
       expect(textOf(edit)).toContain("/book_done");
       expect(textOf(edit)).toContain("/book_abandon");
-      expect(keyboardOf(edit).at(-1)?.map((button) => button.text)).toEqual(["Reading now", "✓ History"]);
+      expect(keyboardOf(edit).at(-2)?.map((button) => button.text)).toEqual(["Reading now", "✓ History"]);
     });
 
     it("pages its items like Reading now", async () => {
@@ -2269,6 +2278,164 @@ describe("Shelf Reading views (003 US-002, US-003, US-004)", () => {
 
       expect(textOf(lastEdit(fixture.calls))).not.toContain("Marta");
       expect(textOf(lastEdit(fixture.calls))).toContain("Nobody in this club has finished");
+    });
+  });
+});
+
+describe("Ratings on the Shelf (010)", () => {
+  type Keyboard = { text: string; callback_data: string }[][];
+  const keyboardOf = (call: { payload: Record<string, unknown> } | undefined): Keyboard =>
+    ((call?.payload.reply_markup as { inline_keyboard?: Keyboard } | undefined)?.inline_keyboard ?? []);
+  const lastEdit = (calls: ReturnType<typeof botFixture>["calls"]) => callsOf(calls, "editMessageText").at(-1);
+  const textOf = (call: { payload: Record<string, unknown> } | undefined) => String(call?.payload.text);
+  const visible = (html: string) => html.replace(/<[^>]+>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+  const ANA = toMemberId(11);
+  const LUIS = toMemberId(12);
+
+  /** A Club with "Dune" (by Frank Herbert), "Emma" and "Ulysses" (newest), and Ana and Luis in the member directory. */
+  async function club(clubId = CLUB_A) {
+    const fixture = botFixture();
+    await fixture.members.record({ id: ANA, displayName: "Ana" });
+    await fixture.members.record({ id: LUIS, displayName: "Luis" });
+    for (const [n, id, title, author] of [[1, "dune", "Dune", "Frank Herbert"], [2, "emma", "Emma", null], [3, "ulysses", "Ulysses", null]] as const) {
+      await fixture.books.addIfAbsent({ clubId: toClubId(clubId), id, canonicalUrl: `https://example.com/${id}`, addedBy: toMemberId(ALICE.id), addedAt: new Date(n * 1000) });
+      await fixture.books.saveMetadata(toClubId(clubId), id, { title, author, coverUrl: null, isbn: null }, "extracted");
+    }
+    const recommend = (memberId: number, bookId: string, rating: 1 | 2 | 3 | 4 | 5, at = 1, inClub = clubId) =>
+      fixture.recommendations.recommend(toClubId(inClub), toMemberId(memberId), bookId, rating, new Date(at * 1000));
+    return { ...fixture, recommend };
+  }
+
+  describe("Shelf entries (FR-001)", () => {
+    it("shows each recommended Book's average Rating and count, and nothing on the others", async () => {
+      const fixture = await club();
+      await fixture.recommend(ANA, "dune", 4);
+      await fixture.recommend(LUIS, "dune", 5);
+      await fixture.bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "/book_shelf" }));
+
+      const text = lastText(fixture.calls);
+      expect(text).toContain('<a href="https://example.com/dune">Dune</a> — Frank Herbert · ★ 4.5 (2)');
+      expect(text).toContain('<a href="https://example.com/emma">Emma</a>\n');
+      expect(text).not.toContain("Emma</a> ·");
+    });
+
+    it("shows the Ratings on a Member's list too, and only this Club's Recommendations count", async () => {
+      const fixture = await club();
+      await fixture.books.addIfAbsent({ clubId: toClubId(CLUB_B), id: "dune", canonicalUrl: "https://example.com/dune", addedBy: toMemberId(ALICE.id), addedAt: new Date(0) });
+      await fixture.recommend(ANA, "dune", 3);
+      await fixture.recommend(LUIS, "dune", 1, 1, CLUB_B);
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: ALICE, data: "sh:me" }));
+
+      expect(textOf(lastEdit(fixture.calls))).toContain("Frank Herbert · ★ 3.0 (1)");
+    });
+  });
+
+  describe("Recommended view (FR-002–FR-004)", () => {
+    it("lists recommended Books best rated first, with each recommender's stars", async () => {
+      const fixture = await club();
+      await fixture.recommend(ANA, "dune", 4, 1);
+      await fixture.recommend(LUIS, "dune", 5, 2);
+      await fixture.recommend(LUIS, "emma", 5, 1);
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "sh:s:0" }));
+
+      const edit = lastEdit(fixture.calls);
+      expect(edit?.payload).toMatchObject({ parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+      expect(textOf(edit)).toBe(
+        [
+          "⭐ <b>Recommended</b> · page 1 of 1",
+          '• <a href="https://example.com/emma">Emma</a> — ★ 5.0 (1)\nLuis ★★★★★',
+          '• <a href="https://example.com/dune">Dune</a> by Frank Herbert — ★ 4.5 (2)\nAna ★★★★☆, Luis ★★★★★',
+        ].join("\n\n"),
+      );
+      expect(keyboardOf(edit)).toEqual([
+        [
+          { text: "All books", callback_data: "sh:a:0" },
+          { text: "My books", callback_data: "sh:me" },
+        ],
+        [
+          { text: "Reading now", callback_data: "sh:r:0" },
+          { text: "History", callback_data: "sh:h:0" },
+        ],
+        [{ text: "✓ Recommended", callback_data: "sh:s:0" }],
+      ]);
+    });
+
+    it("reads Recommendations afresh on every tap: a withdrawn one is gone (BR-002)", async () => {
+      const fixture = await club();
+      await fixture.recommend(ANA, "dune", 4, 1);
+      await fixture.recommend(LUIS, "dune", 2, 2);
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "sh:s:0" }));
+      expect(textOf(lastEdit(fixture.calls))).toContain("★ 3.0 (2)");
+
+      await fixture.recommendations.withdraw(toClubId(CLUB_A), LUIS, "dune");
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "sh:s:0" }));
+      expect(textOf(lastEdit(fixture.calls))).toContain("★ 4.0 (1)\nAna ★★★★☆");
+      expect(textOf(lastEdit(fixture.calls))).not.toContain("Luis");
+    });
+
+    it("pages ten Books at a time, above the toggle", async () => {
+      const fixture = botFixture();
+      for (let n = 1; n <= 12; n++) {
+        await fixture.books.addIfAbsent({ clubId: toClubId(CLUB_A), id: `s${n}`, canonicalUrl: `https://example.com/${n}`, addedBy: toMemberId(ALICE.id), addedAt: new Date(0) });
+        await fixture.recommendations.recommend(toClubId(CLUB_A), ANA, `s${n}`, 5, new Date(n * 1000));
+      }
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "sh:s:0" }));
+      expect(textOf(lastEdit(fixture.calls))).toContain("page 1 of 2");
+      expect(keyboardOf(lastEdit(fixture.calls))[0]).toEqual([{ text: "Next »", callback_data: "sh:s:1" }]);
+
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "sh:s:9" }));
+      expect(textOf(lastEdit(fixture.calls))).toContain("page 2 of 2");
+      expect(keyboardOf(lastEdit(fixture.calls))[0]).toEqual([{ text: "« Previous", callback_data: "sh:s:0" }]);
+    });
+
+    it("hints /book_recommend and keeps the toggle when nothing is recommended in this Club (FR-004)", async () => {
+      const fixture = await club();
+      await fixture.books.addIfAbsent({ clubId: toClubId(CLUB_B), id: "dune", canonicalUrl: "https://example.com/dune", addedBy: toMemberId(ALICE.id), addedAt: new Date(0) });
+      await fixture.recommend(ANA, "dune", 5, 1, CLUB_B);
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "sh:s:0" }));
+
+      const edit = lastEdit(fixture.calls);
+      expect(textOf(edit)).toContain("Nobody in this club has recommended a book yet");
+      expect(textOf(edit)).toContain("/book_recommend");
+      expect(keyboardOf(edit).at(-1)).toEqual([{ text: "✓ Recommended", callback_data: "sh:s:0" }]);
+    });
+
+    it("hints /book_add without buttons for a Club without Books", async () => {
+      const fixture = botFixture();
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "sh:s:0" }));
+      expect(textOf(lastEdit(fixture.calls))).toContain("/book_add");
+      expect(keyboardOf(lastEdit(fixture.calls))).toEqual([]);
+    });
+
+    it("displays names and titles literally and names unknown Members, within Telegram's limit", async () => {
+      const fixture = botFixture();
+      for (let n = 1; n <= 10; n++) {
+        const id = `l${n}`;
+        await fixture.books.addIfAbsent({ clubId: toClubId(CLUB_A), id, canonicalUrl: `https://example.com/${n}`, addedBy: toMemberId(ALICE.id), addedAt: new Date(0) });
+        await fixture.books.saveMetadata(toClubId(CLUB_A), id, { title: "<T>".repeat(90), author: "A".repeat(200), coverUrl: null, isbn: null }, "extracted");
+        for (let m = 1; m <= 30; m++) {
+          if (m > 1) await fixture.members.record({ id: toMemberId(1000 + m), displayName: `<${"N".repeat(60)}>` });
+          await fixture.recommendations.recommend(toClubId(CLUB_A), toMemberId(1000 + m), id, 3, new Date(m * 1000));
+        }
+      }
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "sh:s:0" }));
+
+      const text = textOf(lastEdit(fixture.calls));
+      expect(text).toContain("&lt;T&gt;");
+      expect(text).toContain("A member ★★★☆☆, &lt;NNN");
+      expect(text).toMatch(/ and \d+ more/);
+      expect(visible(text).length).toBeLessThanOrEqual(4096);
+    });
+
+    it("edits a private Shelf privately", async () => {
+      const fixture = await club();
+      await fixture.recommend(ANA, "dune", 4);
+      await fixture.bot.handleUpdate(callbackQueryUpdate({ chatId: CLUB_A, from: BOB, data: "sh:s:0", ephemeralMessageId: 90 }));
+
+      const [edit] = callsOf(fixture.calls, "editEphemeralMessageText");
+      expect(edit?.payload).toMatchObject({ chat_id: CLUB_A, receiver_user_id: BOB.id, ephemeral_message_id: 90 });
+      expect(String(edit?.payload.text)).toContain("★ 4.0 (1)");
     });
   });
 });

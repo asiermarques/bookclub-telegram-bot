@@ -45,7 +45,7 @@ Other cases:
 |---|---|
 | `/book_add <link>` | Adds a book to the club from its link. |
 | `/book_remove` | Shows the books you added, only to you; tap one to remove it. |
-| `/book_shelf` | Shows the club's shelf, only to you: its books, who is reading what, and what members finished or abandoned. `/book_shelf mine` starts with the books you added. |
+| `/book_shelf` | Shows the club's shelf, only to you: its books and their ratings, who is reading what, what members finished or abandoned, and what the club recommends. `/book_shelf mine` starts with the books you added. |
 | `/book_want` | Pick a club book you want to read (the picker is only shown to you). |
 | `/book_reading` | Pick a club book you're reading (the picker is only shown to you). |
 | `/book_done` | Pick a club book you finished (the picker is only shown to you). |
@@ -123,19 +123,24 @@ Dune — Frank Herbert
   the group as before.
 - The bot lists the club's books, **most recently added first**, 10 per page. Each book shows
   its title (a link to the book's page) and its author; a book without a title shows its link label.
+  A recommended book also shows its average rating and how many members recommended it, for
+  example "★ 4.3 (3)".
 - The header says how many books there are and which page you're on. Use « Previous / Next »
   to move between pages.
 - `/book_shelf mine` lists only the books **you** added in this club.
-- Under the list, the buttons switch between four lists (a ✓ marks the one shown):
+- Under the list, the buttons switch between five lists (a ✓ marks the one shown):
   - **All books** / **My books** — the club's books, or the ones you added.
   - **Reading now** — who is reading each book, then who wants to read it, for example
     "Dune by Frank Herbert — Alice, Bob".
   - **History** — who finished each book, then who abandoned it.
+  - **Recommended** — the club's recommended books, best rated first, each with its average
+    rating and who recommended it with how many stars, for example "Alice ★★★★☆, Bob ★★★★★".
 - Members are shown by their current Telegram name; a long list ends with "and N more". Books
   where somebody changed their status most recently come first.
 - If nobody is reading anything yet, *Reading now* suggests `/book_reading` and `/book_want`; an
-  empty *History* suggests `/book_done` and `/book_abandon`.
-- Every tap reads the shelf again, so it always reflects books and statuses changed since.
+  empty *History* suggests `/book_done` and `/book_abandon`; an empty *Recommended* suggests
+  `/book_recommend`.
+- Every tap reads the shelf again, so it always reflects books, statuses and ratings changed since.
 
 ### Track your reading: `/book_want`, `/book_reading`, `/book_done`, `/book_abandon`
 
@@ -172,7 +177,8 @@ Dune — Frank Herbert
   recommend the book again later, it is announced again.
 - If the club has no books, the bot suggests `/book_add`. A book that was removed since just says
   it no longer exists. Removing a book removes its recommendations.
-- Written reviews, and seeing recommendations or average ratings on the shelf, aren't available.
+- To see the current ratings (also after someone changed theirs), open `/book_shelf`: each book
+  shows its average, and **Recommended** shows who gave what. Written reviews aren't available.
 
 ## Privacy
 

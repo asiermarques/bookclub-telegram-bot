@@ -17,3 +17,9 @@ export interface Recommendation {
   rating: Rating;
   updatedAt: Date;
 }
+
+/** What a Club thinks of a Book: the average Rating of its Recommendations and how many there are (010). */
+export interface RatingSummary {
+  average: number;
+  count: number;
+}

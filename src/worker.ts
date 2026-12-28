@@ -20,6 +20,7 @@ import { FetchBookMetadata } from "./application/fetch-book-metadata.ts";
 import { ListBooksAddedBy } from "./application/list-books-added-by.ts";
 import { ListShelfBooks } from "./application/list-shelf-books.ts";
 import { ListShelfReadings } from "./application/list-shelf-readings.ts";
+import { ListShelfRecommendations } from "./application/list-shelf-recommendations.ts";
 import { MigrateClub } from "./application/migrate-club.ts";
 import { OpenAddBookDialog } from "./application/open-add-book-dialog.ts";
 import { PickBookToRecommend } from "./application/pick-book-to-recommend.ts";
@@ -86,8 +87,9 @@ export default {
         completeBookMetadata: new CompleteBookMetadata(books),
         listBooksAddedBy: new ListBooksAddedBy(books),
         removeBook: new RemoveBook(books),
-        listShelfBooks: new ListShelfBooks(books, members),
+        listShelfBooks: new ListShelfBooks(books, members, recommendations),
         listShelfReadings: new ListShelfReadings(readings, books),
+        listShelfRecommendations: new ListShelfRecommendations(recommendations, books),
         setReadingStatus: new SetReadingStatus(books, readings, members, systemClock),
         clearReadingStatus: new ClearReadingStatus(books, readings),
         pickBookToRecommend: new PickBookToRecommend(books),

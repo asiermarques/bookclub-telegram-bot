@@ -75,7 +75,7 @@ Feature 004: `AuthorizeClub` (the bot was added: authorized only if the adder is
 from the `BotOperators` domain value), `RevokeClubAuthorization` (the bot left or was removed)
 and `CheckClubAuthorization` (the gate in front of every group interaction).
 Feature 005: `ListShelfBooks` (one page of the Club's Books, or of those one Member added, newest
-first; out-of-range pages are clamped to the last one). It also pages the keyboards of the
+first, with the page's Rating summaries since 010; out-of-range pages are clamped to the last one). It also pages the keyboards of the
 Reading status commands.
 Feature 002: `SetReadingStatus` (the tapper's status on a Book of the Club, replacing any previous
 one; records the Member's name) and `ClearReadingStatus` (deletes the tapper's Reading on a Book).
@@ -91,6 +91,9 @@ Feature 008: `PickBookToRecommend` (the picked Book, if still in the Club, for t
 domain's `toRating`; `recommended` the first time, `rating_updated` after, records the Member's
 name) and `WithdrawRecommendation` (deletes it, only when the tapper is the recommender the button
 names). The Book keyboard is paged by `ListShelfBooks`.
+Feature 010: `ListShelfRecommendations` (one page of the Shelf's Recommended view: the Club's
+recommended Books best rated first, each with its `RatingSummary` and recommenders' Ratings, 10 per
+page, clamped like `ListShelfBooks`; `no_books` for a Club without Books).
 
 Planned: `SetClubBook`, `GetClubBook`.
 
@@ -105,7 +108,7 @@ Planned: `SetClubBook`, `GetClubBook`.
 | `ClubAuthorizations` | Grant (idempotent), revoke and check a group's authorization as a Club | D1 (`D1ClubAuthorizations`) |
 | `BookMetadataExtractor` | URL → title, author, cover, ISBN (raw; normalized in the domain) | HTTP (`LinkMetadataExtractor`, guarded fetch + `HTMLRewriter`) |
 | `Clock`, `IdGenerator` | Current time; Book ids (`crypto.randomUUID`) | Composition root |
-| `RecommendationRepository` | Save a Member's Recommendation of a Book with its Rating (only while the Book is in the Club; says `created` or `updated` from the write itself) and withdraw it | D1 (`D1RecommendationRepository`) |
+| `RecommendationRepository` | Save a Member's Recommendation of a Book with its Rating (only while the Book is in the Club; says `created` or `updated` from the write itself) and withdraw it; Rating summaries (average, count) of some Books; count and page the Club's recommended Books best rated first, with the recommenders' current names and Ratings (the Shelf, 010) | D1 (`D1RecommendationRepository`) |
 | `ClubBookRepository` | Active club book and its history (planned) | D1 |
 
 Every repository method takes a `ClubId` as a required argument.
@@ -146,6 +149,8 @@ recommendations (chat_id, book_id, user_id, rating, created_at, updated_at,   --
                  -- supergroup upgrade. A save is one batch: INSERT … SELECT FROM books … ON CONFLICT DO
                  -- NOTHING, then UPDATE; whether the insert wrote a row says it is the first one, so a
                  -- retried or concurrent tap never announces twice
+                 -- The Shelf's Rating summaries and Recommended view (010) group by the key's
+                 -- (chat_id, book_id) prefix; no extra index
 club_books      (chat_id, book_id, set_by, set_at, closed_at NULL)
                  -- partial UNIQUE (chat_id) WHERE closed_at IS NULL  → one active club book
 ```
@@ -160,7 +165,7 @@ Every new club-owned table must also be added to `D1ClubMigration` (supergroup u
 - `callback_data` carries ids only (≤ 64 bytes): `rm:<bookId>` removes a book,
   `rmp:<ownerId>:<page>` pages the owner's removal list; on the Shelf, `sh:a:<page>` shows a page
   of all the club's Books, `sh:m:<memberId>:<page>` a page of one Member's, `sh:me` the
-  tapper's ("My books"), `sh:r:<page>` a page of the Reading now view and `sh:h:<page>` of History. Reading status: `rd:<s>:<bookId>` sets status `<s>` (`w`ant, `r`eading,
+  tapper's ("My books"), `sh:r:<page>` a page of the Reading now view, `sh:h:<page>` of History and `sh:s:<page>` of Recommended (010). Reading status: `rd:<s>:<bookId>` sets status `<s>` (`w`ant, `r`eading,
   `f`inished, `a`bandoned) for the tapper, `rdp:<s>:<page>` pages that keyboard, and
   `rdc:<bookId>` clears the tapper's status. `ba:x` cancels the tapper's add-book dialog (no ids).
   Recommendations (008): `rc:<bookId>` opens the star picker, `rcp:<page>` pages the Book keyboard,

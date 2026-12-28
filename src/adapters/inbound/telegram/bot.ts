@@ -12,6 +12,7 @@ import type { FetchBookMetadata } from "../../../application/fetch-book-metadata
 import type { ListBooksAddedBy } from "../../../application/list-books-added-by.ts";
 import type { ListShelfBooks, ShelfPage } from "../../../application/list-shelf-books.ts";
 import type { ListShelfReadings } from "../../../application/list-shelf-readings.ts";
+import type { ListShelfRecommendations } from "../../../application/list-shelf-recommendations.ts";
 import type { MigrateClub } from "../../../application/migrate-club.ts";
 import type { PickBookToRecommend } from "../../../application/pick-book-to-recommend.ts";
 import type { RecommendBook } from "../../../application/recommend-book.ts";
@@ -86,8 +87,10 @@ import {
   SHELF_MINE_DATA,
   SHELF_PAGE_DATA,
   SHELF_READINGS_DATA,
+  SHELF_RECOMMENDED_DATA,
   type ShelfReply,
   shelfReadingsReply,
+  shelfRecommendationsReply,
   shelfReply,
   viewOfCode,
 } from "./shelf-message.ts";
@@ -108,6 +111,7 @@ export interface BotUseCases {
   removeBook: RemoveBook;
   listShelfBooks: ListShelfBooks;
   listShelfReadings: ListShelfReadings;
+  listShelfRecommendations: ListShelfRecommendations;
   setReadingStatus: SetReadingStatus;
   clearReadingStatus: ClearReadingStatus;
   pickBookToRecommend: PickBookToRecommend;
@@ -520,6 +524,13 @@ export function createBot(deps: BotDependencies): Bot {
     const view = viewOfCode(ctx.match[1] ?? "");
     const page = await useCases.listShelfReadings.execute({ clubId: clubOf(ctx), view, page: Number(ctx.match[2]) });
     await editShelf(ctx, shelfMessage(shelfReadingsReply(page)));
+  });
+
+  // The Recommended view (010): any Member can open and page it; each tap reads the Club's
+  // Recommendations afresh.
+  clubs.callbackQuery(SHELF_RECOMMENDED_DATA, async (ctx) => {
+    const page = await useCases.listShelfRecommendations.execute({ clubId: clubOf(ctx), page: Number(ctx.match[1]) });
+    await editShelf(ctx, shelfMessage(shelfRecommendationsReply(page)));
   });
 
   // Whoever taps a Book sets their own status (002 BR-002) and the keyboard stays: for the others on a

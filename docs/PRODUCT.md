@@ -50,8 +50,9 @@ or a store.
 - The bot announces the book immediately ("Fetching details…") and edits that message once the
   title, author and cover are read (JSON-LD `schema.org/Book`, then OpenGraph). Until a book has a title
   it is shown by a label derived from its link (domain + path).
-- Only the member who added the book can complete its title (reply "Title — Author"; the author
-  is optional). Replies from other members are ignored.
+- Any member can complete a book's title by replying "Title — Author" to the bot's request (the
+  author is optional). Only the first reply with a title counts: later replies are ignored, so a
+  completed book is never overwritten.
 
 ### Remove a book
 - `/book_remove` — shows an inline keyboard with only the books the requesting member added in

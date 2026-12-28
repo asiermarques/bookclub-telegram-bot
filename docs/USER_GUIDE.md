@@ -96,7 +96,8 @@ Dune — Frank Herbert
 
 - Reply directly to the bot's request message (it replies to the book's announcement and mentions
   you). The author is optional (`Dune` alone works).
-- Only the member who added the book can complete it; replies from others are ignored.
+- Any member can complete it, not only the one who added it: just reply to the bot's request.
+  Only the first reply with a title counts; once the book has a title, later replies are ignored.
 - If the reply isn't in the expected format, the bot shows the format again.
 
 ### Remove a book: `/book_remove`

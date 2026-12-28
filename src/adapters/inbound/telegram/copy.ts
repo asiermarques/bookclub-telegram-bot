@@ -61,7 +61,7 @@ const mention = (userId: number, name: string) => `<a href="tg://user?id=${userI
 export const detailsRequest = (adderId: number, adderName: string, label: string) =>
   [
     `${mention(adderId, adderName)}, I couldn't read the details of ${b(label)}.`,
-    "Reply to this message with <i>Title — Author</i>, for example:",
+    "Reply to this message with <i>Title — Author</i> (any member can), for example:",
     "Dune — Frank Herbert",
   ].join("\n");
 

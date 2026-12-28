@@ -170,7 +170,7 @@ describe("private /book_add (007 US-002)", () => {
     expect(String(announcement?.payload.text)).toContain("Alice added");
   });
 
-  it("asks the adder for the details in reply to the announcement, and only takes their reply", async () => {
+  it("asks the adder for the details in reply to the announcement, and takes the first reply with a title", async () => {
     const { bot, calls, books, settle } = botFixture();
     await bot.handleUpdate(ephemeralAdd("/book_add https://amazon.example.com/dp/123"));
     await settle();
@@ -185,9 +185,8 @@ describe("private /book_add (007 US-002)", () => {
     expect(String(request?.payload.text)).toContain(`tg://user?id=${ALICE.id}`);
 
     const replyTo = { message_id: 5001, from: TEST_BOT_INFO };
-    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "Wrong — Person", replyTo }));
-    expect(books.books[0]?.title).toBeNull();
-    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "Dune — Frank Herbert", replyTo }));
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: BOB, text: "Dune — Frank Herbert", replyTo }));
+    await bot.handleUpdate(messageUpdate({ chatId: CLUB_A, from: ALICE, text: "Wrong — Person", replyTo }));
     expect(books.books[0]).toMatchObject({ title: "Dune", author: "Frank Herbert", metadataStatus: "manual" });
   });
 });
@@ -618,11 +617,20 @@ describe("manual Book details (US-005)", () => {
     expect(books.books[0]).toMatchObject({ title: "Dune", author: null });
   });
 
-  it("ignores a reply from a different Member", async () => {
+  it("completes the Book from another Member's reply (BR-006)", async () => {
     const { bot, calls, books, promptId } = await addUnreadableBook();
+    await bot.handleUpdate(replyTo(promptId, BOB, "Dune — Frank Herbert"));
+
+    expect(books.books[0]).toMatchObject({ title: "Dune", author: "Frank Herbert", metadataStatus: "manual" });
+    expect(lastText(calls)).toContain("<b>Dune</b>");
+  });
+
+  it("ignores later replies once the Book has a title (EDGE-004)", async () => {
+    const { bot, calls, books, promptId } = await addUnreadableBook();
+    await bot.handleUpdate(replyTo(promptId, BOB, "Dune — Frank Herbert"));
     calls.length = 0;
-    await bot.handleUpdate(replyTo(promptId, BOB, "Something — Else"));
-    expect(books.books[0]).toMatchObject({ title: null, metadataStatus: "failed" });
+    await bot.handleUpdate(replyTo(promptId, ALICE, "Something — Else"));
+    expect(books.books[0]).toMatchObject({ title: "Dune", author: "Frank Herbert" });
     expect(calls).toEqual([]);
   });
 

@@ -7,7 +7,7 @@ import { stubTelegramApi } from "./telegram-api.ts";
 afterEach(() => vi.restoreAllMocks());
 
 describe("manual Book details through the Worker (US-005)", () => {
-  it("asks the adder for Title — Author and completes the Book from their reply only", async () => {
+  it("asks the adder for Title — Author and completes the Book from any Member's reply, once", async () => {
     const telegram = stubTelegramApi(async () => new Response("blocked", { status: 503 }));
     await authorizeClub(-501);
     await sendUpdate(messageUpdate({ chatId: -501, from: ALICE, text: "/book_add https://amazon.example.com/dp/0441172717" }));
@@ -18,12 +18,10 @@ describe("manual Book details through the Worker (US-005)", () => {
     const promptId = 7001; // 7000 is the acknowledgement
     const replyTo = { message_id: promptId, from: JSON.parse(env.BOT_INFO) };
 
-    await sendUpdate(messageUpdate({ chatId: -501, from: BOB, text: "Wrong — Person", replyTo }));
-    expect((await booksOf(-501))[0]?.title).toBeNull();
-
-    const reply = messageUpdate({ chatId: -501, from: ALICE, text: "Dune — Frank Herbert", replyTo });
+    const reply = messageUpdate({ chatId: -501, from: BOB, text: "Dune — Frank Herbert", replyTo });
     await sendUpdate(reply);
     await sendUpdate(reply);
+    await sendUpdate(messageUpdate({ chatId: -501, from: ALICE, text: "Wrong — Person", replyTo }));
     expect(await booksOf(-501)).toEqual([
       expect.objectContaining({ title: "Dune", author: "Frank Herbert", metadata_status: "manual" }),
     ]);

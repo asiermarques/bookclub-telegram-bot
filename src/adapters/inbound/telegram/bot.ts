@@ -279,8 +279,9 @@ export function createBot(deps: BotDependencies): Bot {
       case "failed": {
         const label = bookLabel(result.book);
         await edit(bookAddedWithoutDetails(announcement(exchange.adder, result.book, label)), previewing(result.book.canonicalUrl));
-        // Ask only the adder (a mention and selective force_reply) for the details, in reply to the
-        // announcement: a private command has no message to reply to (007 US-002).
+        // Ask the adder (a mention and selective force_reply) for the details, in reply to the
+        // announcement: a private command has no message to reply to (007 US-002). Any Member may
+        // answer (001 BR-006).
         const prompt = await api.sendMessage(exchange.chatId, detailsRequest(exchange.adder.id, memberOf(exchange.adder).displayName, label), {
           ...NO_PREVIEW,
           reply_parameters: { message_id: exchange.ackMessageId, allow_sending_without_reply: true },
@@ -676,7 +677,6 @@ export function createBot(deps: BotDependencies): Bot {
 
     const result = await useCases.completeBookMetadata.execute({
       clubId: clubOf(ctx),
-      memberId: toMemberId(ctx.from.id),
       requestId: repliedTo.message_id,
       text: ctx.msg.text,
     });
@@ -688,8 +688,8 @@ export function createBot(deps: BotDependencies): Bot {
         await ctx.reply(DETAILS_HINT, HTML);
         return;
       case "not_a_request":
-      case "not_adder":
-        return; // EDGE-004: only the adder's reply to a details request counts.
+      case "already_completed":
+        return; // EDGE-004: any Member's reply counts, but only until the Book has a title.
     }
   });
 

@@ -1,11 +1,10 @@
 import { parseTitleAndAuthor } from "../domain/book-metadata.ts";
 import type { Book } from "../domain/book.ts";
-import type { ClubId, MemberId } from "../domain/club.ts";
+import type { ClubId } from "../domain/club.ts";
 import type { BookRepository } from "./ports/book-repository.ts";
 
 export interface CompleteBookMetadataInput {
   clubId: ClubId;
-  memberId: MemberId;
   /** The details request (bot prompt) the Member replied to. */
   requestId: number;
   text: string;
@@ -14,17 +13,20 @@ export interface CompleteBookMetadataInput {
 export type CompleteBookMetadataResult =
   | { kind: "completed"; book: Book }
   | { kind: "not_a_request" }
-  | { kind: "not_adder" }
+  | { kind: "already_completed" }
   | { kind: "invalid" };
 
-/** The adding Member types a Book's "Title — Author" when its link couldn't be read (FR-005, BR-006). */
+/**
+ * Any Member types a Book's "Title — Author" when its link couldn't be read (FR-005, BR-006).
+ * Only a Book still without a title is completed, so a later reply never overwrites it.
+ */
 export class CompleteBookMetadata {
   constructor(private readonly books: BookRepository) {}
 
-  async execute({ clubId, memberId, requestId, text }: CompleteBookMetadataInput): Promise<CompleteBookMetadataResult> {
+  async execute({ clubId, requestId, text }: CompleteBookMetadataInput): Promise<CompleteBookMetadataResult> {
     const book = await this.books.findByDetailsRequest(clubId, requestId);
     if (book === null) return { kind: "not_a_request" };
-    if (book.addedBy !== memberId) return { kind: "not_adder" };
+    if (book.title !== null) return { kind: "already_completed" };
 
     const details = parseTitleAndAuthor(text);
     if (details === null) return { kind: "invalid" };
